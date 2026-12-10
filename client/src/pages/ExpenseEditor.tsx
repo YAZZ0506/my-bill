@@ -1,0 +1,415 @@
+import { evalExpr, hasOperator, pressKey, type KeypadKey } from '@shared/calc'
+import { CURRENCIES, CURRENCY_LIST, formatMoney, fromMinor, minorToInput, toUsdCents } from '@shared/currency'
+import { addDays, monthDay, todayStr } from '@shared/dates'
+import type { CurrencyCode, Expense, Photo } from '@shared/types'
+import { IconCalendar, IconCameraPlus, IconChevronDown, IconPencil, IconSettings, IconTrash, IconX } from '@tabler/icons-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Keypad } from '@/components/Keypad'
+import { AVATARS } from '@/components/Mascot'
+import { PhotoViewer, Sheet } from '@/components/Sheet'
+import { showCelebrate, showToast } from '@/components/Toast'
+import { BucketAvatar, CategoryBadge, PageHeader, bucketColors, cx, useBack, useGo } from '@/components/ui'
+import { alive, db, newId, syncFields, touched } from '@/db/db'
+import { bucketName, isCardBucket, useLookup } from '@/db/hooks'
+import { type ResolvedFx, resolveFx } from '@/lib/fx'
+import { processPhoto, useObjectUrl } from '@/lib/photos'
+import { setPref, usePrefs } from '@/lib/prefs'
+
+interface Form {
+  bucketId: string
+  currency: CurrencyCode
+  expr: string
+  categoryId: string | null
+  date: string
+  note: string
+  /** 手动改成账单上的实际美元金额（美分） */
+  manualUsd: number | null
+}
+
+type DraftPhoto = Omit<Photo, keyof ReturnType<typeof syncFields> | 'expenseId' | 'uploaded'> & { isNew: boolean }
+
+export default function ExpenseEditor({ params }: { params: { id?: string } }) {
+  const editingId = params.id
+  const lk = useLookup()
+  const prefs = usePrefs()
+  const back = useBack('/')
+  const go = useGo()
+  const [form, setForm] = useState<Form | null>(null)
+  const [photos, setPhotos] = useState<DraftPhoto[]>([])
+  const [removed, setRemoved] = useState<string[]>([])
+  const [processing, setProcessing] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [curOpen, setCurOpen] = useState(false)
+  const [viewer, setViewer] = useState<DraftPhoto | null>(null)
+  const [fx, setFx] = useState<ResolvedFx | null>(null)
+  const [manualOpen, setManualOpen] = useState(false)
+  const [manualText, setManualText] = useState('')
+  const original = useRef<Expense | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const today = todayStr()
+
+  // 载入要编辑的账，或者按习惯填好默认值
+  useEffect(() => {
+    if (!lk || form) return
+    void (async () => {
+      if (editingId) {
+        const e = await db.expenses.get(editingId)
+        if (!e || e.deleted) {
+          showToast('这笔账不存在了')
+          back()
+          return
+        }
+        original.current = e
+        const ps = await db.photos.where('expenseId').equals(editingId).filter(alive).sortBy('sort')
+        setPhotos(ps.map((p) => ({ ...p, isNew: false })))
+        setForm({
+          bucketId: e.bucketId,
+          currency: e.currency,
+          expr: minorToInput(e.amount, e.currency),
+          categoryId: e.categoryId,
+          date: e.date,
+          note: e.note,
+          manualUsd: e.fxStatus === 'manual' ? e.amountUsd : null,
+        })
+        return
+      }
+      const own = lk.buckets.find((b) => b.spenderId === prefs.me && b.payerId === prefs.me)
+      const last = prefs.lastBucketId && lk.bucket(prefs.lastBucketId)
+      setForm({
+        bucketId: (last || own || lk.buckets[0]).id,
+        currency: prefs.defaultCurrency,
+        expr: '',
+        categoryId: null,
+        date: today,
+        note: '',
+        manualUsd: null,
+      })
+    })()
+  }, [lk, form, editingId, prefs.me, prefs.lastBucketId, prefs.defaultCurrency, today, back])
+
+  // 外币按消费日期取汇率（只用来预览「≈ $」，保存时会再确认一次）
+  const currency = form?.currency ?? 'USD'
+  const date = form?.date ?? today
+  useEffect(() => {
+    let alive = true
+    resolveFx(currency, date).then((r) => alive && setFx(r))
+    return () => {
+      alive = false
+    }
+  }, [currency, date])
+
+  const digits = CURRENCIES[currency].digits
+  const amount = useMemo(() => (form ? (evalExpr(form.expr, digits) ?? 0) : 0), [form, digits])
+
+  if (!lk || !form) return null
+  const set = (patch: Partial<Form>) => setForm((f) => (f ? { ...f, ...patch } : f))
+  const categories = lk.categories.filter((c) => !c.hidden || c.id === form.categoryId)
+  const bucket = lk.bucket(form.bucketId)
+  const autoUsd = fx ? toUsdCents(amount, currency, fx.rate) : null
+  const usdPreview = form.manualUsd ?? autoUsd
+
+  const onKey = (k: KeypadKey) => set({ expr: pressKey(form.expr, k, digits), manualUsd: null })
+
+  const pickCurrency = (c: CurrencyCode) => {
+    const value = evalExpr(form.expr, digits)
+    // 换币种时保留数字本身，日元去掉小数
+    const expr = value === null ? '' : minorToInput(Math.round(fromMinor(value, currency) * 10 ** CURRENCIES[c].digits), c)
+    set({ currency: c, expr, manualUsd: null })
+    setCurOpen(false)
+  }
+
+  const applyManual = () => {
+    const v = Number.parseFloat(manualText)
+    if (!Number.isFinite(v) || v <= 0) {
+      showToast('输入账单上的美元金额')
+      return
+    }
+    set({ manualUsd: Math.round(v * 100) })
+    setManualOpen(false)
+  }
+
+  const addPhotos = async (files: FileList | null) => {
+    if (!files?.length) return
+    const list = [...files].slice(0, 9 - photos.length)
+    if (files.length > list.length) showToast('一笔最多 9 张照片')
+    setProcessing((n) => n + list.length)
+    for (const file of list) {
+      try {
+        const p = await processPhoto(file)
+        setPhotos((arr) => [...arr, { id: newId(), ...p, sort: arr.length, isNew: true }])
+      } catch {
+        showToast('这张照片处理不了')
+      } finally {
+        setProcessing((n) => n - 1)
+      }
+    }
+  }
+
+  const removePhoto = (p: DraftPhoto) => {
+    setPhotos((arr) => arr.filter((x) => x.id !== p.id))
+    if (!p.isNew) setRemoved((r) => [...r, p.id])
+  }
+
+  const save = async () => {
+    if (amount <= 0) {
+      showToast(hasOperator(form.expr) && amount < 0 ? '算出来是负数，检查一下' : '先输入金额')
+      return
+    }
+    if (!form.categoryId) {
+      showToast('选一个分类')
+      return
+    }
+    if (processing > 0) {
+      showToast('照片还在处理，稍等一下')
+      return
+    }
+    setBusy(true)
+    try {
+      const orig = original.current
+      let rate = 1
+      let fxDate: string | null = null
+      let fxStatus: Expense['fxStatus'] = 'base'
+      let amountUsd = amount
+      if (currency !== 'USD') {
+        if (form.manualUsd) {
+          rate = fromMinor(amount, currency) / (form.manualUsd / 100)
+          fxDate = fx?.fxDate ?? form.date
+          fxStatus = 'manual'
+          amountUsd = form.manualUsd
+        } else {
+          const r = await resolveFx(currency, form.date)
+          rate = r.rate
+          fxDate = r.fxDate
+          fxStatus = r.status
+          amountUsd = toUsdCents(amount, currency, rate)
+        }
+      }
+      const now = Date.now()
+      const id = editingId ?? newId()
+      const record: Expense = {
+        ...(orig ?? syncFields(now)),
+        id,
+        amount,
+        currency,
+        fxRate: rate,
+        fxDate,
+        fxStatus,
+        amountUsd,
+        bucketId: form.bucketId,
+        categoryId: form.categoryId,
+        date: form.date,
+        note: form.note.trim(),
+        createdBy: orig?.createdBy ?? prefs.me,
+        updatedAt: now,
+        deleted: 0,
+        dirty: 1,
+      }
+      await db.transaction('rw', [db.expenses, db.photos], async () => {
+        await db.expenses.put(record)
+        const fresh = photos.filter((p) => p.isNew)
+        if (fresh.length) {
+          await db.photos.bulkAdd(
+            fresh.map(({ isNew: _isNew, ...p }) => ({ ...syncFields(now), ...p, expenseId: id, uploaded: 0 as const })),
+          )
+        }
+        for (const [i, p] of photos.entries()) if (!p.isNew && p.sort !== i) await db.photos.update(p.id, touched({ sort: i }))
+        for (const pid of removed) await db.photos.update(pid, touched({ deleted: 1 as const }))
+      })
+      setPref('lastBucketId', form.bucketId)
+      if (bucket) {
+        const spender = lk.member(bucket.spenderId)
+        const payer = lk.member(bucket.payerId)
+        if (spender) showCelebrate(spender.avatar, isCardBucket(bucket) && payer ? AVATARS[payer.avatar].color : undefined)
+      }
+      showToast(editingId ? '改好啦' : '记好啦')
+      back()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async () => {
+    if (!editingId || !window.confirm('删除这笔账？')) return
+    await db.expenses.update(editingId, touched({ deleted: 1 as const }))
+    showToast('已删除', { label: '撤销', run: () => void db.expenses.update(editingId, touched({ deleted: 0 as const })) })
+    back()
+  }
+
+  const quick = [
+    { label: '今天', date: today },
+    { label: '昨天', date: addDays(today, -1) },
+    { label: '前天', date: addDays(today, -2) },
+  ]
+  const customDate = !quick.some((q) => q.date === form.date)
+
+  return (
+    <div className="flex min-h-dvh flex-col" style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}>
+      <PageHeader
+        title={editingId ? '改一笔' : '记一笔'}
+        back="/"
+        right={
+          editingId && (
+            <button type="button" onClick={remove} className="press text-bad" aria-label="删除这笔账">
+              <IconTrash size={21} />
+            </button>
+          )
+        }
+      />
+
+      <div className="grid grid-cols-3 gap-2">
+        {lk.buckets.map((b) => {
+          const on = b.id === form.bucketId
+          return (
+            <button
+              type="button"
+              key={b.id}
+              onClick={() => set({ bucketId: b.id })}
+              className={cx('card press flex flex-col items-center px-1 pt-1.5 pb-1 text-[12px]', on && 'outline-2 outline-offset-2 outline-ink')}
+              style={on ? { background: bucketColors(b, lk).tint } : undefined}
+            >
+              <BucketAvatar bucket={b} lk={lk} size={32} />
+              <span className="mt-0.5 w-full truncate text-center">{bucketName(b, lk)}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="card mt-3 flex items-center gap-2 px-3 py-2">
+        <button type="button" onClick={() => setCurOpen(true)} className="chip press !px-2 !text-[12px]" aria-label="选择币种">
+          {CURRENCIES[currency].symbol}
+          <IconChevronDown size={12} />
+        </button>
+        <div className="min-w-0 flex-1 text-right">
+          {hasOperator(form.expr) && <div className="truncate text-[12px] text-mute">{form.expr.replace(/-/g, ' − ').replace(/\+/g, ' + ')}</div>}
+          <div className={cx('num truncate text-[28px] leading-tight', !form.expr && 'text-faint')}>
+            {form.expr ? formatMoney(amount, currency) : formatMoney(0, currency)}
+          </div>
+          {currency !== 'USD' && usdPreview !== null && amount > 0 && (
+            <button type="button" onClick={() => { setManualText(usdPreview ? (usdPreview / 100).toFixed(2) : ''); setManualOpen(true) }} className="text-[11px] text-mute">
+              ≈ {formatMoney(usdPreview, 'USD')}
+              {form.manualUsd ? '（手动）' : fx?.status === 'pending' ? '（汇率待更新）' : ''}
+              <IconPencil size={11} className="ml-0.5 inline" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-3 grid grid-cols-4 gap-x-1 gap-y-2.5">
+        {categories.map((c) => (
+          <button type="button" key={c.id} onClick={() => set({ categoryId: c.id })} className="press flex flex-col items-center gap-1 text-[12px]">
+            <CategoryBadge category={c} size={38} ring={c.id === form.categoryId} />
+            <span className={cx('w-full truncate text-center', c.id === form.categoryId && 'font-semibold')}>{c.name}</span>
+          </button>
+        ))}
+        <button type="button" onClick={() => go('/me/categories')} className="press flex flex-col items-center gap-1 text-[12px] text-mute">
+          <span className="flex h-[38px] w-[38px] items-center justify-center rounded-full border-[1.5px] border-dashed border-ink bg-white text-ink">
+            <IconSettings size={19} />
+          </span>
+          管理
+        </button>
+      </div>
+
+      <div className="mt-3 flex items-center gap-1.5">
+        {quick.map((q) => (
+          <button type="button" key={q.label} onClick={() => set({ date: q.date })} className={cx('chip press', form.date === q.date && 'chip-on')}>
+            {q.label}
+            {q.label === '今天' && ` ${monthDay(today)}`}
+          </button>
+        ))}
+        <label className={cx('chip press relative', customDate && 'chip-on')}>
+          <IconCalendar size={15} />
+          {customDate && monthDay(form.date)}
+          <input
+            type="date"
+            value={form.date}
+            onChange={(e) => e.target.value && set({ date: e.target.value })}
+            className="absolute inset-0 opacity-0"
+            aria-label="选择日期"
+          />
+        </label>
+      </div>
+
+      <div className="mt-2 flex items-center gap-1.5">
+        <input
+          className="field !py-1.5 text-[15px]"
+          placeholder="备注（可不填）"
+          value={form.note}
+          maxLength={60}
+          onChange={(e) => set({ note: e.target.value })}
+        />
+        {photos.map((p) => (
+          <Thumb key={p.id} photo={p} onOpen={() => setViewer(p)} onRemove={() => removePhoto(p)} />
+        ))}
+        {processing > 0 && <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-ink bg-white text-[12px] text-mute">…</div>}
+        {photos.length < 9 && (
+          <button
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            className="press flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-dashed border-ink bg-white"
+            aria-label="添加照片"
+          >
+            <IconCameraPlus size={20} />
+          </button>
+        )}
+        <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => { void addPhotos(e.target.files); e.target.value = '' }} />
+      </div>
+
+      <div className="mt-auto pt-3">
+        <Keypad onKey={onKey} onDone={save} noDecimal={digits === 0} busy={busy} doneLabel={editingId ? '保存' : '完成'} />
+      </div>
+
+      <Sheet open={curOpen} onClose={() => setCurOpen(false)} title="这笔用什么币种">
+        <div className="card overflow-hidden">
+          {CURRENCY_LIST.map((c) => (
+            <button type="button" key={c} onClick={() => pickCurrency(c)} className="row-dash flex w-full items-center gap-3 px-4 py-3 text-left">
+              <span className="num w-10 text-[16px]">{CURRENCIES[c].symbol}</span>
+              <span className="flex-1 text-[15px]">{CURRENCIES[c].name}</span>
+              <span className="text-[12px] text-mute">{c}</span>
+              {c === currency && <span className="text-[13px]">✓</span>}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 px-1 text-[12px] text-mute">外币会按消费当天的汇率换算成美元统计。默认币种在「我的 → 币种与汇率」里改。</p>
+      </Sheet>
+
+      <Sheet open={manualOpen} onClose={() => setManualOpen(false)} title="按账单实际扣款修正">
+        <p className="mb-2 text-[13px] text-mute">刷外币时，信用卡实际扣的美元可能和参考汇率算的不一样，可以改成账单上的数字。</p>
+        <div className="flex items-center gap-2">
+          <span className="num text-[18px]">$</span>
+          <input className="field num" inputMode="decimal" value={manualText} onChange={(e) => setManualText(e.target.value)} autoFocus />
+        </div>
+        <div className="mt-3 flex gap-2">
+          {form.manualUsd !== null && (
+            <button type="button" className="chip press flex-1 justify-center !py-2" onClick={() => { set({ manualUsd: null }); setManualOpen(false) }}>
+              恢复自动换算
+            </button>
+          )}
+          <button type="button" className="chip chip-on press flex-1 justify-center !py-2" onClick={applyManual}>
+            确定
+          </button>
+        </div>
+      </Sheet>
+
+      <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
+    </div>
+  )
+}
+
+function Thumb({ photo, onOpen, onRemove }: { photo: DraftPhoto; onOpen: () => void; onRemove: () => void }) {
+  const url = useObjectUrl(photo.thumb)
+  return (
+    <div className="relative h-10 w-10 shrink-0">
+      <button type="button" onClick={onOpen} className="h-10 w-10 overflow-hidden rounded-lg border-[1.5px] border-ink bg-white" aria-label="查看照片">
+        {url && <img src={url} alt="" className="h-full w-full object-cover" />}
+      </button>
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label="移除照片"
+        className="absolute -top-1.5 -right-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-ink bg-white"
+      >
+        <IconX size={11} stroke={2.4} />
+      </button>
+    </div>
+  )
+}

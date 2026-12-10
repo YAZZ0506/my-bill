@@ -1,0 +1,173 @@
+import { evalExpr, pressKey } from '@shared/calc'
+import { CURRENCIES, formatMoney, toUsdCents } from '@shared/currency'
+import { monthDay, relativeDays, todayStr } from '@shared/dates'
+import { IconCalendar, IconTrash } from '@tabler/icons-react'
+import { useState } from 'react'
+import { LineChart } from '@/components/charts'
+import { Keypad } from '@/components/Keypad'
+import { Mascot } from '@/components/Mascot'
+import { Sheet } from '@/components/Sheet'
+import { showCelebrate, showToast } from '@/components/Toast'
+import { Empty, PageHeader, cx, useGo, useMoney } from '@/components/ui'
+import { db, newId, syncFields, touched } from '@/db/db'
+import { useLookup } from '@/db/hooks'
+import { currentUsd, latestSnap, useAssets } from '@/lib/assets'
+import { resolveFx, useLatestRates } from '@/lib/fx'
+import { ASSET_TYPES } from '@/lib/icons'
+import { usePrefs } from '@/lib/prefs'
+
+export default function AssetDetail({ params }: { params: { id: string } }) {
+  const lk = useLookup()
+  const data = useAssets()
+  const rates = useLatestRates()
+  const money = useMoney()
+  const prefs = usePrefs()
+  const go = useGo()
+  const today = todayStr()
+  const [open, setOpen] = useState(false)
+  const [expr, setExpr] = useState('')
+  const [date, setDate] = useState(today)
+  const [busy, setBusy] = useState(false)
+
+  if (!lk || !data) return null
+  const account = data.accounts.find((a) => a.id === params.id)
+  if (!account) {
+    return (
+      <div>
+        <PageHeader title="资产" back="/assets" />
+        <Empty avatar="dog-shiba" title="这个平台不存在了" />
+      </div>
+    )
+  }
+  const T = ASSET_TYPES[account.type]
+  const owner = lk.member(account.ownerId)
+  const history = data.history.get(account.id) ?? []
+  const latest = latestSnap(data, account.id)
+  const digits = CURRENCIES[account.currency].digits
+  const amount = evalExpr(expr, digits)
+
+  const startUpdate = () => {
+    setExpr('')
+    setDate(today)
+    setOpen(true)
+  }
+
+  const save = async () => {
+    if (amount === null || amount < 0) {
+      showToast('输入当前余额')
+      return
+    }
+    setBusy(true)
+    try {
+      const fx = await resolveFx(account.currency, date)
+      await db.assetSnapshots.add({
+        ...syncFields(),
+        id: newId(),
+        accountId: account.id,
+        date,
+        balance: amount,
+        fxRate: fx.rate,
+        amountUsd: toUsdCents(amount, account.currency, fx.rate),
+        note: '',
+      })
+      setOpen(false)
+      const me = lk.member(prefs.me)
+      if (me) showCelebrate(me.avatar)
+      showToast('余额记好啦')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const removeSnap = async (id: string) => {
+    if (!window.confirm('删除这条余额记录？')) return
+    await db.assetSnapshots.update(id, touched({ deleted: 1 as const }))
+  }
+
+  const rows = [...history].reverse()
+
+  return (
+    <div className="pb-6">
+      <PageHeader
+        title={account.name}
+        back="/assets"
+        right={
+          <button type="button" className="press text-[15px]" onClick={() => go(`/assets/${account.id}/edit`)}>
+            编辑
+          </button>
+        }
+      />
+
+      <div className="card relative overflow-hidden px-4 py-3" style={{ background: T.color }}>
+        <div className="flex items-center gap-1.5 text-[12px]">
+          <T.icon size={15} />
+          {T.name} · {owner ? owner.name : '共同'} · {CURRENCIES[account.currency].name}
+          {account.archived ? ' · 已停用' : ''}
+        </div>
+        <div className="num mt-1 text-[30px] leading-tight">{latest ? formatMoney(latest.balance, account.currency) : '还没记余额'}</div>
+        {latest && (
+          <div className="text-[12px] text-ink/70">
+            {account.currency !== 'USD' && `≈ ${money.fmt(currentUsd(latest.balance, account.currency, rates))} · `}
+            {relativeDays(latest.date, today)}更新
+          </div>
+        )}
+        {owner && <Mascot avatar={owner.avatar} size={48} className="absolute right-3 bottom-2" />}
+      </div>
+
+      <button type="button" onClick={startUpdate} className="press mt-3 w-full rounded-2xl border-[1.5px] border-ink bg-honey py-3 text-[16px] font-semibold">
+        更新余额
+      </button>
+
+      {history.length > 1 && (
+        <div className="card mt-3 px-3 pt-3 pb-1">
+          <div className="mb-1 text-[13px] text-mute">余额变化</div>
+          <LineChart
+            points={history.slice(-24).map((s) => ({ label: monthDay(s.date), value: s.balance }))}
+            color={T.color}
+            format={(v) => formatMoney(v, account.currency, { compact: true })}
+          />
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <>
+          <div className="section-title mt-4">余额记录</div>
+          <div className="card overflow-hidden">
+            {rows.map((s, i) => {
+              const prev = rows[i + 1]
+              const delta = prev ? s.balance - prev.balance : null
+              return (
+                <div key={s.id} className="row-dash flex items-center gap-2 px-3 py-2.5">
+                  <span className="w-24 text-[13px] text-mute">{s.date}</span>
+                  <span className="num flex-1 text-[15px]">{formatMoney(s.balance, account.currency)}</span>
+                  {delta !== null && (
+                    <span className={cx('num text-[12px] !font-medium', delta > 0 ? 'text-good' : delta < 0 ? 'text-bad' : 'text-mute')}>
+                      {delta > 0 ? '+' : ''}
+                      {formatMoney(delta, account.currency, { trimZeros: true })}
+                    </span>
+                  )}
+                  <button type="button" onClick={() => removeSnap(s.id)} className="press p-1 text-faint" aria-label="删除这条记录">
+                    <IconTrash size={16} />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
+
+      <Sheet open={open} onClose={() => setOpen(false)} title={`${account.name} 现在有多少`}>
+        <div className="card mb-2 flex items-center justify-between px-3 py-2">
+          <label className="chip press relative">
+            <IconCalendar size={14} />
+            {date === today ? '今天' : monthDay(date)}
+            <input type="date" value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} className="absolute inset-0 opacity-0" aria-label="余额日期" />
+          </label>
+          <span className={cx('num text-[26px]', !expr && 'text-faint')}>{formatMoney(amount ?? 0, account.currency)}</span>
+        </div>
+        {latest && <p className="mb-2 px-1 text-[12px] text-mute">上次：{formatMoney(latest.balance, account.currency)}（{latest.date}）</p>}
+        <Keypad onKey={(k) => setExpr((e) => pressKey(e, k, digits))} onDone={save} noDecimal={digits === 0} busy={busy} doneLabel="记下" />
+      </Sheet>
+    </div>
+  )
+}

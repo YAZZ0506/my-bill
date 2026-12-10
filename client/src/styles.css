@@ -1,0 +1,178 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #fff8ee;
+  --color-ink: #4a3b33;
+  --color-text: #3b2f2a;
+  --color-mute: #8a7a70;
+  --color-faint: #c9b8aa;
+  --color-dash: #e6d9cc;
+  --color-honey: #f2b66d;
+  --color-honey-soft: #fff1dc;
+  --color-mint: #a9d4b2;
+  --color-mint-soft: #ddefe0;
+  --color-good: #3b7a4a;
+  --color-bad: #b4533c;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", system-ui, sans-serif;
+  --font-num: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body {
+    background: var(--color-cream);
+    color: var(--color-text);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+  body {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+  }
+  /* 16px 以下的输入框在 iOS 上聚焦时会自动放大页面 */
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+  button {
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+@layer components {
+  .card {
+    background: #fff;
+    border: 1.5px solid var(--color-ink);
+    border-radius: 16px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    border: 1.5px solid var(--color-ink);
+    border-radius: 999px;
+    padding: 3px 11px;
+    font-size: 13px;
+    line-height: 1.35;
+    background: #fff;
+    color: var(--color-text);
+    white-space: nowrap;
+  }
+  .chip-on {
+    background: var(--color-ink);
+    color: var(--color-cream);
+  }
+  .num {
+    font-family: var(--font-num);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .row-dash + .row-dash {
+    border-top: 1px dashed var(--color-dash);
+  }
+  .press {
+    transition: transform 0.12s ease;
+  }
+  .press:active {
+    transform: scale(0.96);
+  }
+  .field {
+    width: 100%;
+    border: 1.5px solid var(--color-ink);
+    border-radius: 12px;
+    background: #fff;
+    padding: 8px 12px;
+    outline: none;
+  }
+  .field:focus {
+    box-shadow: 0 0 0 3px var(--color-honey-soft);
+  }
+  .section-title {
+    font-size: 12px;
+    color: var(--color-mute);
+    margin: 0 4px 6px;
+  }
+  .safe-top {
+    padding-top: max(14px, env(safe-area-inset-top));
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes hop {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  30% {
+    transform: translateY(-14px) rotate(-6deg);
+  }
+  60% {
+    transform: translateY(0) rotate(4deg);
+  }
+}
+@keyframes bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes paw-fly {
+  0% {
+    transform: translate(0, 0) scale(0.4) rotate(0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--dx), var(--dy)) scale(1) rotate(var(--rot));
+    opacity: 0;
+  }
+}
+@keyframes toast-in {
+  from {
+    transform: translate(-50%, 12px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
+.anim-sheet {
+  animation: sheet-up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+}
+.anim-fade {
+  animation: fade-in 0.2s ease both;
+}
+.anim-hop {
+  animation: hop 0.7s ease both;
+}
+.anim-bob {
+  animation: bob 2.6s ease-in-out infinite;
+}
