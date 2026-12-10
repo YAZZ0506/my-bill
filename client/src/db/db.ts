@@ -2,18 +2,19 @@ import Dexie, { type EntityTable } from 'dexie'
 import type {
   AssetAccount,
   AssetSnapshot,
-  Bucket,
   Category,
   Expense,
   FxRate,
   Member,
+  PaymentMethod,
   Photo,
   SyncFields,
 } from '@shared/types'
+import { DEFAULT_METHODS } from './defaults'
 
 export class LedgerDB extends Dexie {
   members!: EntityTable<Member, 'id'>
-  buckets!: EntityTable<Bucket, 'id'>
+  methods!: EntityTable<PaymentMethod, 'id'>
   categories!: EntityTable<Category, 'id'>
   expenses!: EntityTable<Expense, 'id'>
   photos!: EntityTable<Photo, 'id'>
@@ -33,6 +34,38 @@ export class LedgerDB extends Dexie {
       assetAccounts: 'id, sort',
       assetSnapshots: 'id, accountId, date, [accountId+date]',
     })
+    // v2：「三个大类」拆成「谁花的」+「支付方式」两个维度
+    this.version(2)
+      .stores({
+        methods: 'id, sort',
+        expenses: 'id, date, spenderId, methodId, categoryId, fxStatus, updatedAt, dirty',
+      })
+      .upgrade(async (tx) => {
+        const now = Date.now()
+        const hasMembers = (await tx.table('members').count()) > 0
+        if (hasMembers) {
+          await tx.table('methods').bulkAdd(
+            DEFAULT_METHODS.map((m) => ({ ...m, hidden: 0, createdAt: now, updatedAt: now, deleted: 0, dirty: 1 })),
+          )
+        }
+        const buckets = new Map<string, { spenderId: string; payerId: string }>(
+          (await tx.table('buckets').toArray()).map((b) => [b.id, b]),
+        )
+        const demoMethods = ['pm-applepay', 'pm-debit', 'pm-card-miao', 'pm-cash']
+        await tx
+          .table('expenses')
+          .toCollection()
+          .modify((e: Record<string, unknown>) => {
+            const b = buckets.get(e.bucketId as string)
+            e.spenderId = b?.spenderId ?? 'm-miao'
+            if (b && b.spenderId !== b.payerId) e.methodId = b.payerId === 'm-wang' ? 'pm-card-wang' : 'pm-card-miao'
+            else if (e.demo) e.methodId = demoMethods[(e.id as string).charCodeAt(0) % demoMethods.length]
+            else e.methodId = null
+            delete e.bucketId
+          })
+      })
+    // v3：旧的大类表不再需要
+    this.version(3).stores({ buckets: null })
   }
 }
 

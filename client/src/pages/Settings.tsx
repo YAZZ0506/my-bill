@@ -1,112 +1,183 @@
 import { CURRENCIES, CURRENCY_LIST, FOREIGN_CURRENCIES } from '@shared/currency'
-import type { Bucket, Category, CurrencyCode } from '@shared/types'
-import { IconArrowDown, IconArrowUp, IconEye, IconEyeOff, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
+import type { Category, CurrencyCode, PaymentMethod } from '@shared/types'
+import { IconArrowDown, IconArrowUp, IconEye, IconEyeOff, IconPlus, IconRefresh } from '@tabler/icons-react'
 import dayjs from 'dayjs'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { Mascot } from '@/components/Mascot'
 import { Sheet } from '@/components/Sheet'
 import { showToast } from '@/components/Toast'
-import { BucketAvatar, CategoryBadge, PageHeader, cx } from '@/components/ui'
+import { CategoryBadge, MethodBadge, PageHeader, cx } from '@/components/ui'
 import { alive, db, newId, syncFields, touched } from '@/db/db'
-import { type Lookup, bucketName, isCardBucket, useLookup } from '@/db/hooks'
+import { type Lookup, useLookup } from '@/db/hooks'
 import { rateText, refreshLatestRates, resolvePendingExpenses, useLatestRates } from '@/lib/fx'
-import { CATEGORY_COLORS, CATEGORY_ICONS } from '@/lib/icons'
+import { CATEGORY_COLORS, CATEGORY_ICONS, METHOD_ICONS } from '@/lib/icons'
 import { setPref, usePrefs } from '@/lib/prefs'
 import { Group } from './Me'
 
-// ———————————————————— 大类与账单日 ————————————————————
+// ———————————————————— 支付方式 ————————————————————
 
-export function BucketsPage() {
+export function MethodsPage() {
   const lk = useLookup()
-  const prefs = usePrefs()
+  const [editing, setEditing] = useState<PaymentMethod | 'new' | null>(null)
   if (!lk) return null
-  const add = async () => {
-    const me = prefs.me ?? lk.members[0].id
-    const other = lk.members.find((m) => m.id !== me)?.id ?? me
-    await db.buckets.add({ ...syncFields(), id: newId(), name: null, spenderId: other, payerId: me, statementDay: 1, sort: lk.buckets.length })
+  const list = lk.methods
+  const move = async (i: number, d: -1 | 1) => {
+    const a = list[i]
+    const b = list[i + d]
+    if (!a || !b) return
+    await db.transaction('rw', db.methods, async () => {
+      await db.methods.update(a.id, touched({ sort: b.sort }))
+      await db.methods.update(b.id, touched({ sort: a.sort }))
+    })
   }
   return (
     <div className="pb-8">
-      <PageHeader title="大类与账单日" back="/me" />
-      <p className="mb-3 px-1 text-[12px] text-mute">每个大类由「谁花的」和「谁的钱或卡付的」组成。刷对方卡的大类可以设账单日，统计页会按账单周期汇总。</p>
-      <div className="space-y-3">
-        {lk.buckets.map((b) => (
-          <BucketCard key={b.id} b={b} lk={lk} />
-        ))}
+      <PageHeader
+        title="支付方式"
+        back="/me"
+        right={
+          <button type="button" className="press" onClick={() => setEditing('new')} aria-label="加支付方式">
+            <IconPlus size={22} />
+          </button>
+        }
+      />
+      <div className="card overflow-hidden">
+        {list.map((pm, i) => {
+          const owner = lk.member(pm.ownerId)
+          return (
+            <div key={pm.id} className={cx('row-dash flex items-center gap-2.5 px-3 py-2', pm.hidden === 1 && 'opacity-45')}>
+              <button type="button" onClick={() => setEditing(pm)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                <MethodBadge method={pm} size={30} />
+                <span className="min-w-0">
+                  <span className="block truncate text-[15px]">{pm.name}</span>
+                  <span className="block text-[12px] text-mute">
+                    {owner ? `${owner.name}的` : '不区分是谁的'}
+                    {pm.statementDay ? ` · 每月 ${pm.statementDay} 号出账` : ''}
+                  </span>
+                </span>
+              </button>
+              <button type="button" className="press p-1 text-mute disabled:opacity-20" disabled={i === 0} onClick={() => move(i, -1)} aria-label="上移">
+                <IconArrowUp size={17} />
+              </button>
+              <button type="button" className="press p-1 text-mute disabled:opacity-20" disabled={i === list.length - 1} onClick={() => move(i, 1)} aria-label="下移">
+                <IconArrowDown size={17} />
+              </button>
+              <button
+                type="button"
+                className="press p-1 text-mute"
+                onClick={() => db.methods.update(pm.id, touched({ hidden: pm.hidden ? (0 as const) : (1 as const) }))}
+                aria-label={pm.hidden ? '显示' : '隐藏'}
+              >
+                {pm.hidden ? <IconEyeOff size={17} /> : <IconEye size={17} />}
+              </button>
+            </div>
+          )
+        })}
       </div>
-      <button type="button" onClick={add} className="chip press mx-auto mt-4 flex !py-2">
-        <IconPlus size={15} />
-        加一个大类
-      </button>
+      <p className="mt-2 px-1 text-[12px] leading-relaxed text-mute">
+        信用卡设了账单日之后，统计页的「信用卡」会按账单周期汇总，方便对账。隐藏的支付方式不会出现在记一笔里，以前的账不受影响。
+      </p>
+      {editing && <MethodSheet lk={lk} method={editing === 'new' ? null : editing} count={list.length} onClose={() => setEditing(null)} />}
     </div>
   )
 }
 
-function BucketCard({ b, lk }: { b: Bucket; lk: Lookup }) {
-  const used = useLiveQuery(() => db.expenses.where('bucketId').equals(b.id).filter(alive).count(), [b.id])
-  const update = (patch: Partial<Bucket>) => db.buckets.update(b.id, touched(patch))
-  const remove = async () => {
-    if (used) {
-      showToast(`这个大类下有 ${used} 笔账，不能删`)
+function MethodSheet({ lk, method, count, onClose }: { lk: Lookup; method: PaymentMethod | null; count: number; onClose: () => void }) {
+  const [name, setName] = useState(method?.name ?? '')
+  const [icon, setIcon] = useState(method?.icon ?? 'credit-card')
+  const [color, setColor] = useState(method?.color ?? CATEGORY_COLORS[count % CATEGORY_COLORS.length])
+  const [ownerId, setOwnerId] = useState<string | null>(method?.ownerId ?? null)
+  const [statementDay, setStatementDay] = useState<number | null>(method?.statementDay ?? null)
+  const used = useLiveQuery(() => (method ? db.expenses.where('methodId').equals(method.id).filter(alive).count() : 0), [method?.id])
+  const save = async () => {
+    const n = name.trim()
+    if (!n) {
+      showToast('起个名字，比如「汪汪的信用卡」')
       return
     }
-    if (window.confirm(`删除「${bucketName(b, lk)}」？`)) await db.buckets.update(b.id, touched({ deleted: 1 as const }))
+    const fields = { name: n, icon, color, ownerId, statementDay }
+    if (method) await db.methods.update(method.id, touched(fields))
+    else await db.methods.add({ ...syncFields(), id: newId(), ...fields, sort: count, hidden: 0 })
+    onClose()
   }
-  const memberChips = (value: string, onPick: (id: string) => void) => (
-    <div className="flex gap-1.5">
-      {lk.members.map((m) => (
-        <button type="button" key={m.id} onClick={() => onPick(m.id)} className={cx('chip press !py-0.5', value === m.id && 'chip-on')}>
-          <Mascot avatar={m.avatar} size={18} />
-          {m.name}
-        </button>
-      ))}
-    </div>
-  )
+  const remove = async () => {
+    if (!method) return
+    if (used) {
+      showToast(`有 ${used} 笔账用了它，可以先隐藏`)
+      return
+    }
+    if (window.confirm(`删除「${method.name}」？`)) {
+      await db.methods.update(method.id, touched({ deleted: 1 as const }))
+      onClose()
+    }
+  }
+  const owners: { id: string | null; label: string }[] = [...lk.members.map((m) => ({ id: m.id as string | null, label: m.name })), { id: null, label: '不区分' }]
   return (
-    <div className="card p-3">
-      <div className="mb-2 flex items-center gap-2">
-        <BucketAvatar bucket={b} lk={lk} size={34} />
-        <input
-          className="field flex-1 !py-1.5"
-          placeholder={bucketName({ ...b, name: null }, lk)}
-          defaultValue={b.name ?? ''}
-          maxLength={12}
-          onBlur={(e) => update({ name: e.target.value.trim() || null })}
-          aria-label="大类名称"
-        />
-        <button type="button" onClick={remove} className="press p-1 text-faint" aria-label="删除大类">
-          <IconTrash size={18} />
+    <Sheet open onClose={onClose} title={method ? '编辑支付方式' : '加支付方式'}>
+      <div className="mb-3 flex items-center gap-3">
+        <MethodBadge method={{ ...(method ?? ({} as PaymentMethod)), icon, color }} size={44} />
+        <input className="field flex-1" value={name} maxLength={12} onChange={(e) => setName(e.target.value)} placeholder="比如 Chase 信用卡、Apple Pay" />
+      </div>
+      <div className="mb-2 grid grid-cols-8 gap-1.5">
+        {Object.entries(METHOD_ICONS).map(([key, Icon]) => (
+          <button
+            type="button"
+            key={key}
+            onClick={() => setIcon(key)}
+            className={cx('flex aspect-square items-center justify-center rounded-lg border-[1.5px]', key === icon ? 'border-ink bg-white' : 'border-transparent')}
+            aria-label={key}
+          >
+            <Icon size={21} stroke={1.8} />
+          </button>
+        ))}
+      </div>
+      <div className="mb-3 flex flex-wrap gap-2">
+        {CATEGORY_COLORS.map((c) => (
+          <button
+            type="button"
+            key={c}
+            onClick={() => setColor(c)}
+            className={cx('h-7 w-7 rounded-full border-[1.5px] border-ink', c === color && 'outline-2 outline-offset-2 outline-ink')}
+            style={{ background: c }}
+            aria-label={c}
+          />
+        ))}
+      </div>
+      <div className="mb-2 flex items-center justify-between text-[13px]">
+        <span className="text-mute">是谁的</span>
+        <div className="flex gap-1.5">
+          {owners.map((o) => {
+            const m = lk.member(o.id)
+            return (
+              <button type="button" key={o.label} onClick={() => setOwnerId(o.id)} className={cx('chip press !py-0.5', ownerId === o.id && 'chip-on')}>
+                {m && <Mascot avatar={m.avatar} size={18} />}
+                {o.label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      <div className="mb-4 flex items-center justify-between text-[13px]">
+        <span className="text-mute">信用卡账单日</span>
+        <select className="field !w-auto !py-1" value={statementDay ?? ''} onChange={(e) => setStatementDay(e.target.value ? Number(e.target.value) : null)}>
+          <option value="">不是信用卡 / 不设</option>
+          {Array.from({ length: 31 }, (_, i) => (
+            <option key={i + 1} value={i + 1}>
+              每月 {i + 1} 号{i + 1 > 28 ? '（小月按月底）' : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+      <button type="button" onClick={save} className="press w-full rounded-2xl border-[1.5px] border-ink bg-honey py-3 text-[16px] font-semibold">
+        保存
+      </button>
+      {method && (
+        <button type="button" onClick={remove} className="press mt-1 w-full py-2 text-[14px] text-bad">
+          删除支付方式
         </button>
-      </div>
-      <div className="space-y-2 text-[13px]">
-        <div className="flex items-center justify-between">
-          <span className="text-mute">谁花的</span>
-          {memberChips(b.spenderId, (id) => update({ spenderId: id }))}
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-mute">谁的钱/卡</span>
-          {memberChips(b.payerId, (id) => update({ payerId: id, statementDay: id === b.spenderId ? null : (b.statementDay ?? 1) }))}
-        </div>
-        {isCardBucket(b) && (
-          <div className="flex items-center justify-between">
-            <span className="text-mute">信用卡账单日</span>
-            <select
-              className="field !w-auto !py-1"
-              value={b.statementDay ?? ''}
-              onChange={(e) => update({ statementDay: e.target.value ? Number(e.target.value) : null })}
-            >
-              <option value="">不设</option>
-              {Array.from({ length: 31 }, (_, i) => (
-                <option key={i + 1} value={i + 1}>
-                  每月 {i + 1} 号{i + 1 > 28 ? '（小月按月底）' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+    </Sheet>
   )
 }
 

@@ -1,5 +1,25 @@
 import {
   IconBabyCarriage,
+  IconBrandAlipay,
+  IconBrandAmazon,
+  IconBrandApple,
+  IconBrandCashapp,
+  IconBrandGoogle,
+  IconBrandMastercard,
+  IconBrandPaypal,
+  IconBrandVisa,
+  IconBrandWechat,
+  IconBuildingStore,
+  IconCash,
+  IconCashBanknote,
+  IconCoins,
+  IconCreditCard,
+  IconCreditCardPay,
+  IconGiftCard,
+  IconNfc,
+  IconQrcode,
+  IconReceipt,
+  IconTransfer,
   IconBasket,
   IconBeer,
   IconBolt,
@@ -64,6 +84,38 @@ export const CATEGORY_ICONS: Record<string, Icon> = {
   baby: IconBabyCarriage,
   plant: IconPlant,
   scissors: IconScissors,
+}
+
+/** 支付方式可选的图标 */
+export const METHOD_ICONS: Record<string, Icon> = {
+  'credit-card': IconCreditCard,
+  'card-pay': IconCreditCardPay,
+  apple: IconBrandApple,
+  google: IconBrandGoogle,
+  paypal: IconBrandPaypal,
+  cashapp: IconBrandCashapp,
+  visa: IconBrandVisa,
+  mastercard: IconBrandMastercard,
+  amazon: IconBrandAmazon,
+  alipay: IconBrandAlipay,
+  wechat: IconBrandWechat,
+  cash: IconCash,
+  banknote: IconCashBanknote,
+  coins: IconCoins,
+  wallet: IconWallet,
+  bank: IconBuildingBank,
+  phone: IconDeviceMobile,
+  nfc: IconNfc,
+  qrcode: IconQrcode,
+  transfer: IconTransfer,
+  'gift-card': IconGiftCard,
+  store: IconBuildingStore,
+  receipt: IconReceipt,
+  piggy: IconPigMoney,
+}
+
+export function methodIcon(key: string | undefined): Icon {
+  return (key && METHOD_ICONS[key]) || IconCreditCard
 }
 
 export const CATEGORY_COLORS = [

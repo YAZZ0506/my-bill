@@ -13,7 +13,7 @@ import Assets from './pages/Assets'
 import ExpenseEditor from './pages/ExpenseEditor'
 import Home from './pages/Home'
 import Me from './pages/Me'
-import { BucketsPage, CategoriesPage, CurrencyPage } from './pages/Settings'
+import { CategoriesPage, CurrencyPage, MethodsPage } from './pages/Settings'
 import Stats from './pages/Stats'
 import WhoAmI from './pages/WhoAmI'
 
@@ -96,7 +96,7 @@ export default function App() {
             <Route path="/assets/:id/edit" component={AssetEdit} />
             <Route path="/assets/:id" component={AssetDetail} />
             <Route path="/me" component={Me} />
-            <Route path="/me/buckets" component={BucketsPage} />
+            <Route path="/me/methods" component={MethodsPage} />
             <Route path="/me/categories" component={CategoriesPage} />
             <Route path="/me/currency" component={CurrencyPage} />
             <Route path="/expense/new" component={ExpenseEditor} />

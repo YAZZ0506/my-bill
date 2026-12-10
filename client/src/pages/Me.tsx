@@ -46,7 +46,7 @@ export default function Me() {
       </Group>
 
       <Group title="记账">
-        <Row label="大类与账单日" onClick={() => go('/me/buckets')} />
+        <Row label="支付方式" value={`${lk.methods.filter((m) => !m.hidden).length} 种`} onClick={() => go('/me/methods')} />
         <Row label="分类" value={`${lk.categories.filter((c) => !c.hidden).length} 个`} onClick={() => go('/me/categories')} />
         <Row label="币种与汇率" value={`默认 ${prefs.defaultCurrency}`} onClick={() => go('/me/currency')} />
         <div className="row-dash flex items-center justify-between px-4 py-2.5 text-[15px]">

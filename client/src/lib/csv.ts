@@ -8,28 +8,25 @@ const esc = (v: string | number) => {
 
 /** 导出全部账目为 CSV（带 BOM，Excel 打开不乱码） */
 export async function exportCsv(): Promise<void> {
-  const [expenses, members, buckets, categories] = await Promise.all([
+  const [expenses, members, methods, categories] = await Promise.all([
     db.expenses.filter(alive).toArray(),
     db.members.toArray(),
-    db.buckets.toArray(),
+    db.methods.toArray(),
     db.categories.toArray(),
   ])
   const m = new Map(members.map((x) => [x.id, x.name]))
-  const b = new Map(buckets.map((x) => [x.id, x]))
+  const pm = new Map(methods.map((x) => [x.id, x]))
   const c = new Map(categories.map((x) => [x.id, x.name]))
-  const header = ['日期', '大类', '谁花的', '谁付的', '分类', '金额', '币种', '汇率(1美元兑)', '美元金额', '备注', '记录人']
+  const header = ['日期', '谁花的', '支付方式', '支付方式是谁的', '分类', '金额', '币种', '汇率(1美元兑)', '美元金额', '备注', '记录人']
   const rows = expenses
     .sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : x.createdAt - y.createdAt))
     .map((e) => {
-      const bk = b.get(e.bucketId)
-      const spender = bk ? (m.get(bk.spenderId) ?? '') : ''
-      const payer = bk ? (m.get(bk.payerId) ?? '') : ''
-      const bucketLabel = bk?.name ?? (bk && bk.spenderId !== bk.payerId ? `${spender}刷${payer}的卡` : `${spender}花的`)
+      const method = e.methodId ? pm.get(e.methodId) : undefined
       return [
         e.date,
-        bucketLabel,
-        spender,
-        payer,
+        m.get(e.spenderId) ?? '',
+        method?.name ?? '',
+        method?.ownerId ? (m.get(method.ownerId) ?? '') : '',
         c.get(e.categoryId) ?? '',
         fromMinor(e.amount, e.currency).toFixed(CURRENCIES[e.currency].digits),
         e.currency,

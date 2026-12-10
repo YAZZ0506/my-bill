@@ -1,56 +1,43 @@
-import type { Bucket, Category, Expense, Member } from '@shared/types'
+import type { Category, Expense, Member, PaymentMethod } from '@shared/types'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useMemo } from 'react'
 import { alive, db } from './db'
 
 export interface Lookup {
   members: Member[]
-  buckets: Bucket[]
+  methods: PaymentMethod[]
   categories: Category[]
   member: (id: string | null | undefined) => Member | undefined
-  bucket: (id: string) => Bucket | undefined
+  method: (id: string | null | undefined) => PaymentMethod | undefined
   category: (id: string) => Category | undefined
 }
 
-/** 成员、大类、分类基本每个页面都要用，一次查好 */
+/** 成员、支付方式、分类基本每个页面都要用，一次查好 */
 export function useLookup(): Lookup | undefined {
   const data = useLiveQuery(async () => {
-    const [members, buckets, categories] = await Promise.all([
+    const [members, methods, categories] = await Promise.all([
       db.members.orderBy('sort').filter(alive).toArray(),
-      db.buckets.orderBy('sort').filter(alive).toArray(),
+      db.methods.orderBy('sort').filter(alive).toArray(),
       db.categories.orderBy('sort').filter(alive).toArray(),
     ])
-    return { members, buckets, categories }
+    return { members, methods, categories }
   }, [])
   return useMemo(() => {
     if (!data) return undefined
     const m = new Map(data.members.map((x) => [x.id, x]))
-    const b = new Map(data.buckets.map((x) => [x.id, x]))
+    const pm = new Map(data.methods.map((x) => [x.id, x]))
     const c = new Map(data.categories.map((x) => [x.id, x]))
     return {
       ...data,
       member: (id) => (id ? m.get(id) : undefined),
-      bucket: (id) => b.get(id),
+      method: (id) => (id ? pm.get(id) : undefined),
       category: (id) => c.get(id),
     }
   }, [data])
 }
 
-export function bucketName(b: Bucket, lk: Lookup): string {
-  if (b.name) return b.name
-  const s = lk.member(b.spenderId)?.name ?? '?'
-  if (b.spenderId === b.payerId) return `${s}花的`
-  return `${s}刷${lk.member(b.payerId)?.name ?? '?'}的卡`
-}
-
-/** 筛选标签、图例用的短名字 */
-export function bucketShort(b: Bucket, lk: Lookup): string {
-  if (b.name && b.name.length <= 5) return b.name
-  if (b.spenderId === b.payerId) return lk.member(b.spenderId)?.name ?? '?'
-  return `刷${lk.member(b.payerId)?.name ?? '?'}卡`
-}
-
-export const isCardBucket = (b: Bucket) => b.spenderId !== b.payerId
+/** 有账单日的支付方式（信用卡），统计页按账单周期汇总 */
+export const isCreditCard = (m: PaymentMethod | undefined) => !!m?.statementDay
 
 export function useExpenses(start: string, end: string): Expense[] | undefined {
   return useLiveQuery(

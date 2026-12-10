@@ -62,12 +62,10 @@ const HONG_KONG: TripItem[] = [
   { cat: 'c-transport', notes: ['叮叮车', '八达通充值', '天星小轮'], range: [3, 150], perDay: [1, 1] },
 ]
 
-const MEMBER_BUCKETS: [string, number][] = [
-  ['b-miao', 38],
-  ['b-wang', 36],
-  ['b-card', 26],
+const SPENDERS: [string, number][] = [
+  ['m-miao', 55],
+  ['m-wang', 45],
 ]
-const SPENDER: Record<string, string> = { 'b-miao': 'm-miao', 'b-wang': 'm-wang', 'b-card': 'm-miao' }
 
 export async function seedDemo(): Promise<void> {
   const rand = mulberry32(20261210)
@@ -95,6 +93,14 @@ export async function seedDemo(): Promise<void> {
     online = false
   }
 
+  /** 支付方式：人民币用支付宝/微信，出国多刷信用卡；平时各有各的习惯 */
+  const methodFor = (spender: string, currency: CurrencyCode): string => {
+    if (currency === 'CNY') return pick(['pm-alipay', 'pm-wechat'])
+    if (currency !== 'USD') return weighted([['pm-card-wang', 50], ['pm-cash', 30], ['pm-applepay', 20]])
+    if (spender === 'm-miao') return weighted([['pm-card-wang', 40], ['pm-applepay', 30], ['pm-card-miao', 20], ['pm-cash', 10]])
+    return weighted([['pm-card-wang', 50], ['pm-applepay', 25], ['pm-debit', 20], ['pm-cash', 5]])
+  }
+
   const fxFor = async (currency: CurrencyCode, date: string): Promise<{ rate: number; fxDate: string | null; status: FxStatus }> => {
     if (currency === 'USD') return { rate: 1, fxDate: null, status: 'base' }
     const r = await findRate(currency, date, 10)
@@ -103,7 +109,9 @@ export async function seedDemo(): Promise<void> {
   }
 
   const expenses: Expense[] = []
-  const add = async (date: string, bucketId: string, categoryId: string, value: number, currency: CurrencyCode, note: string) => {
+  const add = async (date: string, categoryId: string, value: number, currency: CurrencyCode, note: string, method?: string) => {
+    const spenderId = weighted(SPENDERS)
+    const methodId = method ?? methodFor(spenderId, currency)
     const amount = toMinor(value, currency)
     const fx = await fxFor(currency, date)
     const ts = dayjs(date).hour(int(8, 21)).minute(int(0, 59)).valueOf()
@@ -115,11 +123,12 @@ export async function seedDemo(): Promise<void> {
       fxDate: fx.fxDate,
       fxStatus: fx.status,
       amountUsd: toUsdCents(amount, currency, fx.rate),
-      bucketId,
+      spenderId,
+      methodId,
       categoryId,
       date,
       note,
-      createdBy: SPENDER[bucketId],
+      createdBy: spenderId,
       createdAt: ts,
       updatedAt: ts,
       deleted: 0,
@@ -134,26 +143,26 @@ export async function seedDemo(): Promise<void> {
 
   for (let date = start; date <= today; date = addDays(date, 1)) {
     if (inTrip(date, tokyoStart, 6)) {
-      if (date === tokyoStart) await add(date, 'b-card', 'c-travel', int(42000, 68000), 'JPY', '东京 酒店 5 晚')
+      if (date === tokyoStart) await add(date, 'c-travel', int(42000, 68000), 'JPY', '东京 酒店 5 晚', 'pm-card-wang')
       for (const item of TOKYO) {
         for (let i = int(...item.perDay); i > 0; i--) {
-          await add(date, weighted(MEMBER_BUCKETS), item.cat, Math.round(between(...item.range) / 10) * 10, 'JPY', pick(item.notes))
+          await add(date, item.cat, Math.round(between(...item.range) / 10) * 10, 'JPY', pick(item.notes))
         }
       }
       continue
     }
     if (inTrip(date, hkStart, 3)) {
-      if (date === hkStart) await add(date, 'b-card', 'c-travel', Math.round(between(1500, 2400)), 'HKD', '香港 酒店 2 晚')
+      if (date === hkStart) await add(date, 'c-travel', Math.round(between(1500, 2400)), 'HKD', '香港 酒店 2 晚', 'pm-card-wang')
       for (const item of HONG_KONG) {
         for (let i = int(...item.perDay); i > 0; i--) {
-          await add(date, weighted(MEMBER_BUCKETS), item.cat, Math.round(between(...item.range)), 'HKD', pick(item.notes))
+          await add(date, item.cat, Math.round(between(...item.range)), 'HKD', pick(item.notes))
         }
       }
       continue
     }
 
-    if (date === addDays(tokyoStart, -16)) await add(date, 'b-card', 'c-travel', 1186.4, 'USD', '东京 往返机票')
-    if (date === addDays(hkStart, -9)) await add(date, 'b-card', 'c-travel', 684.2, 'USD', '香港 机票')
+    if (date === addDays(tokyoStart, -16)) await add(date, 'c-travel', 1186.4, 'USD', '东京 往返机票', 'pm-card-wang')
+    if (date === addDays(hkStart, -9)) await add(date, 'c-travel', 684.2, 'USD', '香港 机票', 'pm-card-wang')
 
     const count = pick([0, 1, 1, 2, 2, 2, 3, 3, 4])
     for (let i = 0; i < count; i++) {
@@ -165,11 +174,11 @@ export async function seedDemo(): Promise<void> {
         ['c-transport', 18],
         ['c-other', 9],
       ])
-      await add(date, weighted(MEMBER_BUCKETS), cat, Math.round(between(...USD_RANGE[cat]) * 100) / 100, 'USD', pick(NOTES[cat]))
+      await add(date, cat, Math.round(between(...USD_RANGE[cat]) * 100) / 100, 'USD', pick(NOTES[cat]))
     }
     if (rand() < 0.14) {
       const [cat, note] = pick(CNY_NOTES)
-      await add(date, pick(['b-miao', 'b-card', 'b-wang']), cat, Math.round(between(39, 599)), 'CNY', note)
+      await add(date, cat, Math.round(between(39, 599)), 'CNY', note)
     }
   }
 

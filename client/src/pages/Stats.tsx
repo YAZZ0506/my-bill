@@ -13,26 +13,27 @@ import {
   shortRange,
   todayStr,
 } from '@shared/dates'
-import type { Bucket, Expense } from '@shared/types'
-import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
+import type { Expense } from '@shared/types'
+import { IconChevronLeft, IconChevronRight, IconX } from '@tabler/icons-react'
 import dayjs from 'dayjs'
 import { useMemo, useState } from 'react'
 import { type BarColumn, Donut, SplitBar, StackedBars } from '@/components/charts'
 import { ExpenseRow } from '@/components/ExpenseRow'
 import { Mascot } from '@/components/Mascot'
 import {
-  BucketAvatar,
   CategoryBadge,
   DisplayCurrencyToggle,
   Empty,
+  MethodBadge,
   Segmented,
   ToneText,
-  bucketColors,
+  cardFor,
   cx,
+  memberColors,
   useGo,
   useMoney,
 } from '@/components/ui'
-import { type Lookup, bucketName, bucketShort, isCardBucket, useExpenses, useLookup } from '@/db/hooks'
+import { type Lookup, isCreditCard, useExpenses, useLookup } from '@/db/hooks'
 import { usePrefs } from '@/lib/prefs'
 import { byNewest, changePct, changeText, groupList, groupSum, sumUsd } from '@/lib/stats'
 
@@ -52,7 +53,7 @@ export default function Stats() {
             { value: 'week', label: '周' },
             { value: 'month', label: '月' },
             { value: 'year', label: '年' },
-            { value: 'card', label: '刷卡' },
+            { value: 'card', label: '信用卡' },
           ]}
         />
       </div>
@@ -62,13 +63,15 @@ export default function Stats() {
 }
 
 const UNIT: Record<PeriodKind, string> = { week: '上周', month: '上月', year: '去年' }
+const NO_METHOD = '__none__'
 
 function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
   const prefs = usePrefs()
   const money = useMoney()
   const today = todayStr()
   const [anchor, setAnchor] = useState(today)
-  const [filter, setFilter] = useState<string | null>(null)
+  const [spender, setSpender] = useState<string | null>(null)
+  const [method, setMethod] = useState<string | null>(null)
   const [openCat, setOpenCat] = useState<string | null>(null)
 
   const range = periodRange(kind, anchor, prefs.weekStart)
@@ -79,8 +82,9 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
   const prevRange = { start: prevFull.start, end: prevEnd < prevFull.end ? prevEnd : prevFull.end }
   const all = useExpenses(range.start, range.end)
   const prevAll = useExpenses(prevRange.start, prevRange.end)
-  const list = useMemo(() => (all ?? []).filter((e) => !filter || e.bucketId === filter), [all, filter])
-  const prevList = useMemo(() => (prevAll ?? []).filter((e) => !filter || e.bucketId === filter), [prevAll, filter])
+  const match = (e: Expense) => (!spender || e.spenderId === spender) && (!method || (e.methodId ?? NO_METHOD) === method)
+  const list = useMemo(() => (all ?? []).filter(match), [all, spender, method])
+  const prevList = useMemo(() => (prevAll ?? []).filter(match), [prevAll, spender, method])
 
   const total = sumUsd(list)
   const change = changeText(changePct(total, sumUsd(prevList)), isCurrent ? `${UNIT[kind]}同期` : UNIT[kind])
@@ -88,9 +92,8 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
 
   const byCat = [...groupSum(list, (e) => e.categoryId).entries()].sort((a, b) => b[1] - a[1])
   const catLists = groupList(list, (e) => e.categoryId)
-  const byBucket = groupSum(list, (e) => e.bucketId)
-
   const columns = buildColumns(kind, range, list, lk, today)
+  const methodName = method === NO_METHOD ? '未选支付方式' : lk.method(method)?.name
 
   return (
     <>
@@ -122,21 +125,29 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
       </div>
 
       <div className="mb-3 flex flex-wrap justify-center gap-1.5">
-        <button type="button" className={cx('chip press', !filter && 'chip-on')} onClick={() => setFilter(null)}>
+        <button type="button" className={cx('chip press', !spender && 'chip-on')} onClick={() => setSpender(null)}>
           全部
         </button>
-        {lk.buckets.map((b) => (
-          <button type="button" key={b.id} className={cx('chip press', filter === b.id && 'chip-on')} onClick={() => setFilter(filter === b.id ? null : b.id)}>
-            {bucketShort(b, lk)}
+        {lk.members.map((mb) => (
+          <button type="button" key={mb.id} className={cx('chip press !py-0.5', spender === mb.id && 'chip-on')} onClick={() => setSpender(spender === mb.id ? null : mb.id)}>
+            <Mascot avatar={mb.avatar} size={20} />
+            {mb.name}
           </button>
         ))}
+        {method && (
+          <button type="button" className="chip chip-on press" onClick={() => setMethod(null)}>
+            {methodName}
+            <IconX size={13} />
+          </button>
+        )}
       </div>
 
       {list.length === 0 ? (
         <Empty avatar={me?.avatar ?? 'cat-orange'} title="这段时间没有账">换个时间看看</Empty>
       ) : (
         <div className="space-y-3">
-          {!filter && <WhoSpent lk={lk} byBucket={byBucket} total={total} />}
+          {!spender && <WhoSpent lk={lk} list={list} total={total} />}
+          {!method && <HowPaid lk={lk} list={list} total={total} onPick={setMethod} />}
 
           <div className="card p-3">
             <div className="flex items-center gap-3">
@@ -184,7 +195,16 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
           <div className="card px-3 pt-3 pb-2">
             <div className="mb-1 text-[13px] text-mute">{kind === 'year' ? '每月' : '每天'}花了多少</div>
             <StackedBars columns={columns} height={kind === 'month' ? 130 : 120} maxLabel={(max) => money.fmt(max, { trimZeros: true })} />
-            <BucketLegend lk={lk} buckets={filter ? lk.buckets.filter((b) => b.id === filter) : lk.buckets} />
+            <div className="mt-1 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[11px] text-mute">
+              {lk.members
+                .filter((mb) => !spender || mb.id === spender)
+                .map((mb) => (
+                  <span key={mb.id} className="flex items-center gap-1">
+                    <span className="h-2.5 w-2.5 border border-ink" style={{ background: memberColors(mb).color }} />
+                    {mb.name}
+                  </span>
+                ))}
+            </div>
           </div>
         </div>
       )}
@@ -192,12 +212,12 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
   )
 }
 
+/** 柱状图：每一根按「谁花的」叠起来 */
 function buildColumns(kind: PeriodKind, range: DateRange, list: Expense[], lk: Lookup, today: string): BarColumn[] {
-  const color = (bucketId: string) => bucketColors(lk.bucket(bucketId), lk).color
-  const toSegments = (items: Expense[]) =>
-    [...groupSum(items, (e) => e.bucketId).entries()]
-      .sort((a, b) => (lk.bucket(a[0])?.sort ?? 0) - (lk.bucket(b[0])?.sort ?? 0))
-      .map(([id, v]) => ({ key: id, value: v, color: color(id) }))
+  const toSegments = (items: Expense[]) => {
+    const sums = groupSum(items, (e) => e.spenderId)
+    return lk.members.map((mb) => ({ key: mb.id, value: sums.get(mb.id) ?? 0, color: memberColors(mb).color }))
+  }
   if (kind === 'year') {
     const byMonth = groupList(list, (e) => e.date.slice(5, 7))
     const year = range.start.slice(0, 4)
@@ -218,49 +238,53 @@ function buildColumns(kind: PeriodKind, range: DateRange, list: Expense[], lk: L
   })
 }
 
-function BucketLegend({ lk, buckets }: { lk: Lookup; buckets: Bucket[] }) {
-  return (
-    <div className="mt-1 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[11px] text-mute">
-      {buckets.map((b) => (
-        <span key={b.id} className="flex items-center gap-1">
-          <span className="h-2.5 w-2.5 border border-ink" style={{ background: bucketColors(b, lk).color }} />
-          {bucketShort(b, lk)}
-        </span>
-      ))}
-    </div>
-  )
-}
-
-/** 三个大类各花了多少，以及按人合计（含刷对方卡的部分） */
-function WhoSpent({ lk, byBucket, total }: { lk: Lookup; byBucket: Map<string, number>; total: number }) {
+/** 两个人各花了多少；刷别人卡的部分单独标出来 */
+function WhoSpent({ lk, list, total }: { lk: Lookup; list: Expense[]; total: number }) {
   const money = useMoney()
+  const bySpender = groupSum(list, (e) => e.spenderId)
   return (
     <div className="card p-3">
       <div className="mb-2 text-[13px] text-mute">谁花的</div>
-      <SplitBar segments={lk.buckets.map((b) => ({ key: b.id, value: byBucket.get(b.id) ?? 0, color: bucketColors(b, lk).color }))} />
+      <SplitBar segments={lk.members.map((mb) => ({ key: mb.id, value: bySpender.get(mb.id) ?? 0, color: memberColors(mb).color }))} />
       <div className="mt-2">
-        {lk.buckets.map((b) => {
-          const v = byBucket.get(b.id) ?? 0
+        {lk.members.map((mb) => {
+          const v = bySpender.get(mb.id) ?? 0
+          const others = sumUsd(list.filter((e) => e.spenderId === mb.id && cardFor(mb.id, lk.method(e.methodId))))
           return (
-            <div key={b.id} className="flex items-center gap-2 py-1">
-              <BucketAvatar bucket={b} lk={lk} size={24} />
-              <span className="flex-1 text-[13px]">{bucketName(b, lk)}</span>
+            <div key={mb.id} className="flex items-center gap-2 py-1">
+              <Mascot avatar={mb.avatar} size={26} />
+              <span className="min-w-0 flex-1 text-[13px] leading-tight">
+                {mb.name}
+                {others > 0 && <span className="block text-[11px] text-mute">含刷别人的卡 {money.fmt(others)}</span>}
+              </span>
               <span className="text-[12px] text-mute">{total ? Math.round((v / total) * 100) : 0}%</span>
               <span className="num w-24 text-right text-[14px]">{money.fmt(v)}</span>
             </div>
           )
         })}
       </div>
-      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 border-t border-dashed border-dash pt-2 text-[12px] text-mute">
-        {lk.members.map((m) => {
-          const own = lk.buckets.filter((b) => b.spenderId === m.id)
-          const sum = own.reduce((s, b) => s + (byBucket.get(b.id) ?? 0), 0)
-          const viaCard = own.filter(isCardBucket).reduce((s, b) => s + (byBucket.get(b.id) ?? 0), 0)
+    </div>
+  )
+}
+
+/** 按支付方式分：点一行就只看这种支付方式 */
+function HowPaid({ lk, list, total, onPick }: { lk: Lookup; list: Expense[]; total: number; onPick: (id: string) => void }) {
+  const money = useMoney()
+  const byMethod = [...groupSum(list, (e) => e.methodId ?? NO_METHOD).entries()].sort((a, b) => b[1] - a[1])
+  return (
+    <div className="card p-3">
+      <div className="mb-2 text-[13px] text-mute">怎么付的</div>
+      <SplitBar segments={byMethod.map(([id, v]) => ({ key: id, value: v, color: lk.method(id)?.color ?? '#F3EDE6' }))} />
+      <div className="mt-2">
+        {byMethod.map(([id, v]) => {
+          const pm = lk.method(id)
           return (
-            <span key={m.id}>
-              {m.name}一共 <span className="num !font-medium text-text">{money.fmt(sum)}</span>
-              {viaCard > 0 && `（含刷卡 ${money.fmt(viaCard)}）`}
-            </span>
+            <button type="button" key={id} onClick={() => onPick(id)} className="flex w-full items-center gap-2 py-1 text-left">
+              <MethodBadge method={pm} size={22} />
+              <span className="flex-1 truncate text-[13px]">{pm?.name ?? '未选支付方式'}</span>
+              <span className="text-[12px] text-mute">{total ? Math.round((v / total) * 100) : 0}%</span>
+              <span className="num w-24 text-right text-[14px]">{money.fmt(v)}</span>
+            </button>
           )
         })}
       </div>
@@ -274,32 +298,30 @@ function CardStats({ lk }: { lk: Lookup }) {
   const money = useMoney()
   const go = useGo()
   const today = todayStr()
-  const cards = lk.buckets.filter((b) => isCardBucket(b) && b.statementDay)
-  const [bucketId, setBucketId] = useState(cards[0]?.id ?? '')
+  const cards = lk.methods.filter((pm) => isCreditCard(pm))
+  const [cardId, setCardId] = useState(cards[0]?.id ?? '')
   const [offset, setOffset] = useState(0)
   const [view, setView] = useState<'cat' | 'list'>('cat')
-  const bucket = lk.bucket(bucketId) ?? cards[0]
-  const sd = bucket?.statementDay ?? 1
+  const card = lk.method(cardId) ?? cards[0]
+  const sd = card?.statementDay ?? 1
 
   const current = billingCycle(sd, today)
   const oldest = shiftCycle(sd, current, -CYCLES_SHOWN)
   const yearStart = `${today.slice(0, 4)}-01-01`
   const loaded = useExpenses(oldest.start < yearStart ? oldest.start : yearStart, current.end)
-  const mine = useMemo(() => (loaded ?? []).filter((e) => e.bucketId === bucket?.id), [loaded, bucket?.id])
+  const mine = useMemo(() => (loaded ?? []).filter((e) => e.methodId === card?.id), [loaded, card?.id])
 
-  if (!bucket) {
-    const anyCard = lk.buckets.find(isCardBucket)
+  if (!card) {
     return (
       <Empty avatar={lk.members[0]?.avatar ?? 'cat-orange'} title="还没有设置信用卡账单日">
-        <button type="button" className="chip press mt-2" onClick={() => go('/me/buckets')}>
-          去设置{anyCard ? `「${bucketName(anyCard, lk)}」` : ''}的账单日
+        <button type="button" className="chip press mt-2" onClick={() => go('/me/methods')}>
+          去「支付方式」里给信用卡设账单日
         </button>
       </Empty>
     )
   }
 
-  const spender = lk.member(bucket.spenderId)
-  const payer = lk.member(bucket.payerId)
+  const owner = lk.member(card.ownerId)
   const cycles = Array.from({ length: CYCLES_SHOWN }, (_, i) => shiftCycle(sd, current, -i))
   const inCycle = (c: DateRange) => mine.filter((e) => e.date >= c.start && e.date <= c.end)
   const selected = cycles[offset]
@@ -314,6 +336,9 @@ function CardStats({ lk }: { lk: Lookup }) {
       : changeText(changePct(total, sumUsd(inCycle(prevCut))), offset === 0 ? '上期同期' : '上期')
   const left = diffDays(selected.end, today)
   const status = left > 1 ? `${left} 天后出账` : left === 1 ? '明天出账' : left === 0 ? '今天出账' : '已出账'
+  const bySpender = groupSum(list, (e) => e.spenderId)
+  const topSpender = lk.members.reduce<string | undefined>((best, mb) => ((bySpender.get(mb.id) ?? 0) > (bySpender.get(best ?? '') ?? 0) ? mb.id : best), lk.members[0]?.id)
+  const headAvatar = lk.member(topSpender)
   const byCat = [...groupSum(list, (e) => e.categoryId).entries()].sort((a, b) => b[1] - a[1])
   const catLists = groupList(list, (e) => e.categoryId)
   const cycleTotals = cycles.map((c) => sumUsd(inCycle(c)))
@@ -324,25 +349,35 @@ function CardStats({ lk }: { lk: Lookup }) {
     <div className="space-y-3">
       {cards.length > 1 && (
         <div className="flex flex-wrap justify-center gap-1.5">
-          {cards.map((b) => (
-            <button type="button" key={b.id} className={cx('chip press', b.id === bucket.id && 'chip-on')} onClick={() => { setBucketId(b.id); setOffset(0) }}>
-              {bucketShort(b, lk)}
+          {cards.map((pm) => (
+            <button
+              type="button"
+              key={pm.id}
+              className={cx('chip press !py-1 !pl-1.5', pm.id === card.id && 'chip-on')}
+              onClick={() => {
+                setCardId(pm.id)
+                setOffset(0)
+              }}
+            >
+              <MethodBadge method={pm} size={18} />
+              {pm.name}
             </button>
           ))}
         </div>
       )}
-      <div className="text-center text-[12px] text-mute">
-        {payer?.name}的信用卡 · 每月 {sd} 号出账
+      <div className="flex items-center justify-center gap-1.5 text-[12px] text-mute">
+        <MethodBadge method={card} size={16} />
+        {card.name} · 每月 {sd} 号出账
       </div>
 
-      <div className="card bg-mint-soft! px-4 pt-2 pb-3 text-center">
+      <div className="card px-4 pt-2 pb-3 text-center" style={{ background: `${card.color}55` }}>
         <div className="flex justify-center">
-          <BucketAvatar bucket={bucket} lk={lk} size={64} />
+          {headAvatar && <Mascot avatar={headAvatar.avatar} size={64} card={card.color} />}
         </div>
-        <div className="text-[12px] text-[#2F5D3A]">
+        <div className="text-[12px] text-mute">
           {offset === 0 ? '本期' : `${offset} 期前`} {shortRange(selected)} · {list.length} 笔 · {status}
         </div>
-        <div className="mt-1 text-[14px]">{spender?.name}刷了</div>
+        <div className="mt-1 text-[14px]">这期一共刷了</div>
         <div className="flex items-center justify-center gap-2">
           <span className="num text-[32px] leading-tight">{money.fmt(total)}</span>
           <DisplayCurrencyToggle />
@@ -350,12 +385,24 @@ function CardStats({ lk }: { lk: Lookup }) {
         <div className="text-[12px]">
           <ToneText tone={change.tone}>{change.text}</ToneText>
         </div>
+        {total > 0 && (
+          <div className="mt-2 flex justify-center gap-4 text-[13px]">
+            {lk.members.map((mb) => (
+              <span key={mb.id} className="flex items-center gap-1">
+                <Mascot avatar={mb.avatar} size={22} />
+                {mb.name}
+                {mb.id === owner?.id ? '（卡主）' : ''}
+                <span className="num">{money.fmt(bySpender.get(mb.id) ?? 0)}</span>
+              </span>
+            ))}
+          </div>
+        )}
         {byCat.length > 0 && (
           <>
             <div className="mt-3">
               <SplitBar segments={byCat.map(([id, v]) => ({ key: id, value: v, color: lk.category(id)?.color ?? '#E3D8CC' }))} />
             </div>
-            <div className="mt-1.5 text-[11px] text-[#2F5D3A]">
+            <div className="mt-1.5 text-[11px] text-mute">
               {byCat
                 .slice(0, 3)
                 .map(([id, v]) => `${lk.category(id)?.name ?? '未分类'} ${Math.round((v / total) * 100)}%`)
@@ -391,7 +438,13 @@ function CardStats({ lk }: { lk: Lookup }) {
         <div className="section-title">最近几期</div>
         <div className="card overflow-hidden">
           {cycles.map((c, i) => (
-            <button type="button" key={c.start} onClick={() => setOffset(i)} className={cx('row-dash block w-full px-3 py-2.5 text-left', i === offset && 'bg-mint-soft')}>
+            <button
+              type="button"
+              key={c.start}
+              onClick={() => setOffset(i)}
+              className="row-dash block w-full px-3 py-2.5 text-left"
+              style={i === offset ? { background: `${card.color}55` } : undefined}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[14px]">
                   {shortRange(c)}
@@ -402,16 +455,14 @@ function CardStats({ lk }: { lk: Lookup }) {
                 </span>
                 <span className="num text-[14px]">{money.fmt(cycleTotals[i])}</span>
               </div>
-              <div className="mt-1.5 h-1.5 rounded-full bg-mint" style={{ width: `${Math.max(2, (cycleTotals[i] / maxCycle) * 100)}%` }} />
+              <div className="mt-1.5 h-1.5 rounded-full border border-ink/30" style={{ width: `${Math.max(2, (cycleTotals[i] / maxCycle) * 100)}%`, background: card.color }} />
             </button>
           ))}
         </div>
       </div>
 
       <div className="card flex items-center justify-between px-4 py-2.5 text-[13px]">
-        <span className="text-mute">
-          今年{spender?.name}刷{payer?.name}的卡共计
-        </span>
+        <span className="text-mute">今年{card.name}一共刷了</span>
         <span className="num text-[15px]">{money.fmt(ytd)}</span>
       </div>
     </div>

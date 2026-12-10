@@ -5,18 +5,19 @@ import type { CurrencyCode, Expense, Photo } from '@shared/types'
 import { IconCalendar, IconCameraPlus, IconChevronDown, IconPencil, IconSettings, IconTrash, IconX } from '@tabler/icons-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Keypad } from '@/components/Keypad'
-import { AVATARS } from '@/components/Mascot'
+import { Mascot } from '@/components/Mascot'
 import { PhotoViewer, Sheet } from '@/components/Sheet'
 import { showCelebrate, showToast } from '@/components/Toast'
-import { BucketAvatar, CategoryBadge, PageHeader, bucketColors, cx, useBack, useGo } from '@/components/ui'
+import { CategoryBadge, MethodBadge, PageHeader, cardFor, cx, memberColors, useBack, useGo } from '@/components/ui'
 import { alive, db, newId, syncFields, touched } from '@/db/db'
-import { bucketName, isCardBucket, useLookup } from '@/db/hooks'
+import { useLookup } from '@/db/hooks'
 import { type ResolvedFx, resolveFx } from '@/lib/fx'
 import { processPhoto, useObjectUrl } from '@/lib/photos'
 import { setPref, usePrefs } from '@/lib/prefs'
 
 interface Form {
-  bucketId: string
+  spenderId: string
+  methodId: string | null
   currency: CurrencyCode
   expr: string
   categoryId: string | null
@@ -63,7 +64,8 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         const ps = await db.photos.where('expenseId').equals(editingId).filter(alive).sortBy('sort')
         setPhotos(ps.map((p) => ({ ...p, isNew: false })))
         setForm({
-          bucketId: e.bucketId,
+          spenderId: e.spenderId,
+          methodId: e.methodId,
           currency: e.currency,
           expr: minorToInput(e.amount, e.currency),
           categoryId: e.categoryId,
@@ -73,10 +75,10 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         })
         return
       }
-      const own = lk.buckets.find((b) => b.spenderId === prefs.me && b.payerId === prefs.me)
-      const last = prefs.lastBucketId && lk.bucket(prefs.lastBucketId)
+      const last = lk.method(prefs.lastMethodId)
       setForm({
-        bucketId: (last || own || lk.buckets[0]).id,
+        spenderId: lk.member(prefs.me)?.id ?? lk.members[0].id,
+        methodId: last && !last.hidden ? last.id : (lk.methods.find((m) => !m.hidden)?.id ?? null),
         currency: prefs.defaultCurrency,
         expr: '',
         categoryId: null,
@@ -85,7 +87,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         manualUsd: null,
       })
     })()
-  }, [lk, form, editingId, prefs.me, prefs.lastBucketId, prefs.defaultCurrency, today, back])
+  }, [lk, form, editingId, prefs.me, prefs.lastMethodId, prefs.defaultCurrency, today, back])
 
   // 外币按消费日期取汇率（只用来预览「≈ $」，保存时会再确认一次）
   const currency = form?.currency ?? 'USD'
@@ -104,7 +106,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
   if (!lk || !form) return null
   const set = (patch: Partial<Form>) => setForm((f) => (f ? { ...f, ...patch } : f))
   const categories = lk.categories.filter((c) => !c.hidden || c.id === form.categoryId)
-  const bucket = lk.bucket(form.bucketId)
+  const methods = lk.methods.filter((m) => !m.hidden || m.id === form.methodId)
   const autoUsd = fx ? toUsdCents(amount, currency, fx.rate) : null
   const usdPreview = form.manualUsd ?? autoUsd
 
@@ -195,7 +197,8 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         fxDate,
         fxStatus,
         amountUsd,
-        bucketId: form.bucketId,
+        spenderId: form.spenderId,
+        methodId: form.methodId,
         categoryId: form.categoryId,
         date: form.date,
         note: form.note.trim(),
@@ -215,12 +218,9 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         for (const [i, p] of photos.entries()) if (!p.isNew && p.sort !== i) await db.photos.update(p.id, touched({ sort: i }))
         for (const pid of removed) await db.photos.update(pid, touched({ deleted: 1 as const }))
       })
-      setPref('lastBucketId', form.bucketId)
-      if (bucket) {
-        const spender = lk.member(bucket.spenderId)
-        const payer = lk.member(bucket.payerId)
-        if (spender) showCelebrate(spender.avatar, isCardBucket(bucket) && payer ? AVATARS[payer.avatar].color : undefined)
-      }
+      if (form.methodId) setPref('lastMethodId', form.methodId)
+      const spender = lk.member(form.spenderId)
+      if (spender) showCelebrate(spender.avatar, cardFor(form.spenderId, lk.method(form.methodId)))
       showToast(editingId ? '改好啦' : '记好啦')
       back()
     } finally {
@@ -256,22 +256,40 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         }
       />
 
-      <div className="grid grid-cols-3 gap-2">
-        {lk.buckets.map((b) => {
-          const on = b.id === form.bucketId
+      <div className="grid grid-cols-2 gap-2">
+        {lk.members.map((mb) => {
+          const on = mb.id === form.spenderId
           return (
             <button
               type="button"
-              key={b.id}
-              onClick={() => set({ bucketId: b.id })}
-              className={cx('card press flex flex-col items-center px-1 pt-1.5 pb-1 text-[12px]', on && 'outline-2 outline-offset-2 outline-ink')}
-              style={on ? { background: bucketColors(b, lk).tint } : undefined}
+              key={mb.id}
+              onClick={() => set({ spenderId: mb.id })}
+              className={cx('card press flex items-center justify-center gap-2 py-1.5 text-[14px]', on && 'outline-2 outline-offset-2 outline-ink')}
+              style={on ? { background: memberColors(mb).tint } : undefined}
             >
-              <BucketAvatar bucket={b} lk={lk} size={32} />
-              <span className="mt-0.5 w-full truncate text-center">{bucketName(b, lk)}</span>
+              <Mascot avatar={mb.avatar} size={30} card={on ? cardFor(mb.id, lk.method(form.methodId)) : undefined} />
+              {mb.name}花的
             </button>
           )
         })}
+      </div>
+
+      <div className="-mx-4 mt-2.5 flex gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none]">
+        {methods.map((pm) => (
+          <button
+            type="button"
+            key={pm.id}
+            onClick={() => set({ methodId: pm.id })}
+            className={cx('chip press shrink-0 !py-1 !pl-1.5', pm.id === form.methodId && 'chip-on')}
+          >
+            <MethodBadge method={pm} size={18} />
+            {pm.name}
+          </button>
+        ))}
+        <button type="button" onClick={() => go('/me/methods')} className="chip press shrink-0 border-dashed !py-1 text-mute">
+          <IconSettings size={14} />
+          管理
+        </button>
       </div>
 
       <div className="card mt-3 flex items-center gap-2 px-3 py-2">

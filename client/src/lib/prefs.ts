@@ -10,7 +10,7 @@ export interface Prefs {
   /** 首页、统计、资产总额用哪个币种显示 */
   displayCurrency: CurrencyCode
   weekStart: WeekStart
-  lastBucketId: string | null
+  lastMethodId: string | null
   fxRefreshedAt: number | null
 }
 
@@ -19,7 +19,7 @@ const DEFAULTS: Prefs = {
   defaultCurrency: 'USD',
   displayCurrency: 'USD',
   weekStart: 1,
-  lastBucketId: null,
+  lastMethodId: null,
   fxRefreshedAt: null,
 }
 

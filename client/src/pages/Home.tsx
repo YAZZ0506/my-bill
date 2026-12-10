@@ -4,8 +4,8 @@ import dayjs from 'dayjs'
 import { useMemo, useState } from 'react'
 import { ExpenseRow } from '@/components/ExpenseRow'
 import { Mascot } from '@/components/Mascot'
-import { BucketAvatar, DisplayCurrencyToggle, Empty, ToneText, bucketColors, cx, useMoney } from '@/components/ui'
-import { bucketShort, isCardBucket, useExpenses, useLookup, usePhotoCounts } from '@/db/hooks'
+import { DisplayCurrencyToggle, Empty, MethodBadge, ToneText, cx, memberColors, useMoney } from '@/components/ui'
+import { isCreditCard, useExpenses, useLookup, usePhotoCounts } from '@/db/hooks'
 import { usePrefs } from '@/lib/prefs'
 import { byNewest, changePct, changeText, groupList, sumUsd } from '@/lib/stats'
 
@@ -15,7 +15,8 @@ export default function Home() {
   const money = useMoney()
   const today = todayStr()
   const [month, setMonth] = useState(today.slice(0, 7))
-  const [filter, setFilter] = useState<string | null>(null)
+  /** 点顶部的小卡片筛选：按谁花的，或者按某张信用卡 */
+  const [filter, setFilter] = useState<{ kind: 'spender' | 'method'; id: string } | null>(null)
 
   const m = dayjs(`${month}-01`)
   const start = m.format('YYYY-MM-DD')
@@ -31,7 +32,10 @@ export default function Home() {
   const expenses = useExpenses(start, end)
   const prevExpenses = useExpenses(prevStart, prevEnd)
   const shown = useMemo(
-    () => (expenses ?? []).filter((e) => !filter || e.bucketId === filter).sort(byNewest),
+    () =>
+      (expenses ?? [])
+        .filter((e) => !filter || (filter.kind === 'spender' ? e.spenderId === filter.id : e.methodId === filter.id))
+        .sort(byNewest),
     [expenses, filter],
   )
   const photoCounts = usePhotoCounts(shown.map((e) => e.id))
@@ -42,6 +46,7 @@ export default function Home() {
   const total = sumUsd(expenses ?? [])
   const change = changeText(changePct(total, sumUsd(prevExpenses ?? [])), isThisMonth ? '上月同期' : '上月')
   const days = groupList(shown, (e) => e.date)
+  const cards = lk.methods.filter((pm) => isCreditCard(pm) && !pm.hidden)
 
   return (
     <div className="pb-4">
@@ -92,36 +97,51 @@ export default function Home() {
       </div>
 
       <div className="mt-2 mb-4 grid grid-cols-3 gap-2">
-        {lk.buckets.map((b) => {
-          const c = bucketColors(b, lk)
-          const sum = sumUsd((expenses ?? []).filter((e) => e.bucketId === b.id))
-          const active = filter === b.id
-          let hint: string | null = null
-          if (isCardBucket(b) && b.statementDay) {
-            const left = diffDays(billingCycle(b.statementDay, today).end, today)
-            hint = left === 0 ? '今天出账' : left === 1 ? '明天出账' : `${left} 天后出账`
-          }
+        {lk.members.map((mb) => {
+          const c = memberColors(mb)
+          const active = filter?.kind === 'spender' && filter.id === mb.id
+          const sum = sumUsd((expenses ?? []).filter((e) => e.spenderId === mb.id))
           return (
             <button
               type="button"
-              key={b.id}
-              onClick={() => setFilter(active ? null : b.id)}
+              key={mb.id}
+              onClick={() => setFilter(active ? null : { kind: 'spender', id: mb.id })}
               className={cx('card press px-2 py-1.5 text-left', active && 'outline-2 outline-offset-2 outline-ink')}
               style={{ background: c.tint }}
             >
               <div className="flex items-center gap-1 text-[12px]">
-                <BucketAvatar bucket={b} lk={lk} size={22} />
-                <span className="truncate">{b.name || (isCardBucket(b) ? bucketShort(b, lk) : `${bucketShort(b, lk)}花的`)}</span>
+                <Mascot avatar={mb.avatar} size={22} />
+                <span className="truncate">{mb.name}花的</span>
               </div>
               <div className="num mt-0.5 text-[15px]">{money.fmt(sum, { trimZeros: true })}</div>
-              {hint && <div className="text-[11px]" style={{ color: c.deep }}>{hint}</div>}
+            </button>
+          )
+        })}
+        {cards.slice(0, Math.max(1, 3 - lk.members.length)).map((pm) => {
+          const active = filter?.kind === 'method' && filter.id === pm.id
+          const sum = sumUsd((expenses ?? []).filter((e) => e.methodId === pm.id))
+          const left = diffDays(billingCycle(pm.statementDay ?? 1, today).end, today)
+          return (
+            <button
+              type="button"
+              key={pm.id}
+              onClick={() => setFilter(active ? null : { kind: 'method', id: pm.id })}
+              className={cx('card press px-2 py-1.5 text-left', active && 'outline-2 outline-offset-2 outline-ink')}
+              style={{ background: `${pm.color}66` }}
+            >
+              <div className="flex items-center gap-1 text-[12px]">
+                <MethodBadge method={pm} size={18} />
+                <span className="truncate">{pm.name}</span>
+              </div>
+              <div className="num mt-0.5 text-[15px]">{money.fmt(sum, { trimZeros: true })}</div>
+              <div className="text-[11px] text-mute">{left === 0 ? '今天出账' : left === 1 ? '明天出账' : `${left} 天后出账`}</div>
             </button>
           )
         })}
       </div>
 
       {shown.length === 0 && (
-        <Empty avatar={me?.avatar ?? 'cat-orange'} title={filter ? '这一类还没有账' : '这个月还没有记账'}>
+        <Empty avatar={me?.avatar ?? 'cat-orange'} title={filter ? '没有符合的账' : '这个月还没有记账'}>
           点下面的「+」记第一笔吧
         </Empty>
       )}

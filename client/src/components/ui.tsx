@@ -1,13 +1,12 @@
 import { CURRENCY_LIST, formatMoney, type FormatOptions } from '@shared/currency'
-import type { Bucket, Category, CurrencyCode } from '@shared/types'
+import type { Category, CurrencyCode, Member, PaymentMethod } from '@shared/types'
 import { IconArrowsExchange, IconChevronLeft } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
 import { useLocation } from 'wouter'
-import { type Lookup, isCardBucket } from '@/db/hooks'
 import { usdToDisplay, useLatestRates } from '@/lib/fx'
-import { categoryIcon } from '@/lib/icons'
+import { categoryIcon, methodIcon } from '@/lib/icons'
 import { setPref, usePrefs } from '@/lib/prefs'
-import { AVATARS, Mascot, type Mood } from './Mascot'
+import { AVATARS, Mascot } from './Mascot'
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ')
@@ -84,22 +83,28 @@ export function CategoryBadge({ category, size = 32, ring }: { category?: Catego
   )
 }
 
-/** 大类的头像：花钱的人；刷对方的卡时叼着对方颜色的卡 */
-export function BucketAvatar({ bucket, lk, size = 24, mood }: { bucket?: Bucket; lk: Lookup; size?: number; mood?: Mood }) {
-  if (!bucket) return <span style={{ width: size, height: size }} />
-  const spender = lk.member(bucket.spenderId)
-  const payer = lk.member(bucket.payerId)
-  const card = isCardBucket(bucket) && payer ? AVATARS[payer.avatar].color : undefined
-  return <Mascot avatar={spender?.avatar ?? 'cat-orange'} size={size} card={card} mood={mood} className="shrink-0" />
+/** 支付方式的小图标（圆角方块，和分类的圆形区分开） */
+export function MethodBadge({ method, size = 18 }: { method?: PaymentMethod; size?: number }) {
+  const Icon = methodIcon(method?.icon)
+  return (
+    <span
+      className="inline-flex shrink-0 items-center justify-center rounded-[5px] border border-ink text-ink"
+      style={{ width: size, height: size, background: method?.color ?? '#F3EDE6' }}
+    >
+      <Icon size={Math.round(size * 0.68)} stroke={1.8} />
+    </span>
+  )
 }
 
-/** 大类的颜色：自己花的用自己的颜色，刷卡的用薄荷绿 */
-export function bucketColors(bucket: Bucket | undefined, lk: Lookup): { color: string; tint: string; deep: string } {
-  if (!bucket) return { color: '#E3D8CC', tint: '#F3EDE6', deep: '#5F5249' }
-  if (isCardBucket(bucket)) return { color: '#A9D4B2', tint: '#DDEFE0', deep: '#2F5D3A' }
-  const m = lk.member(bucket.spenderId)
+/** 成员的颜色（由选的形象决定） */
+export function memberColors(m: Member | undefined): { color: string; tint: string; deep: string } {
   const a = AVATARS[m?.avatar ?? 'cat-orange']
   return { color: a.color, tint: a.tint, deep: a.deep }
+}
+
+/** 刷别人的卡时，头像叼着那张卡（卡的颜色是支付方式的颜色） */
+export function cardFor(spenderId: string, method: PaymentMethod | undefined): string | undefined {
+  return method?.ownerId && method.ownerId !== spenderId ? method.color : undefined
 }
 
 /** 按「显示币种」格式化美分金额 */

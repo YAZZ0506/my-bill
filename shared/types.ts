@@ -30,15 +30,18 @@ export interface Member extends SyncFields {
   sort: number
 }
 
-export interface Bucket extends SyncFields {
+/** 支付方式：信用卡、Apple Pay、现金……可以自己加，包括选图标 */
+export interface PaymentMethod extends SyncFields {
   id: string
-  /** 为空时按成员昵称自动生成，比如「喵喵花的」「喵喵刷汪汪的卡」 */
-  name: string | null
-  spenderId: string
-  payerId: string
-  /** 信用卡账单日（1–31，超过当月天数按月底算），只有刷卡类有 */
+  name: string
+  icon: string
+  color: string
+  /** 这张卡/这个账户是谁的；null 表示不区分（比如现金、两人共用） */
+  ownerId: string | null
+  /** 信用卡账单日（1–31，超过当月天数按月底算）；不是信用卡就是 null */
   statementDay: number | null
   sort: number
+  hidden: 0 | 1
 }
 
 export interface Category extends SyncFields {
@@ -62,7 +65,10 @@ export interface Expense extends SyncFields {
   fxStatus: FxStatus
   /** 换算后的美元金额（美分） */
   amountUsd: number
-  bucketId: string
+  /** 谁花的（成员 id） */
+  spenderId: string
+  /** 怎么付的（支付方式 id）；没选或者支付方式被删了是 null */
+  methodId: string | null
   categoryId: string
   /** 消费日期 YYYY-MM-DD（手机本地日期） */
   date: string
