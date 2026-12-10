@@ -185,6 +185,7 @@ function syncText(s: SyncState): string {
     case 'syncing':
       return '正在同步…'
     case 'idle':
+      if (s.message) return s.message
       return s.pending ? `${s.pending} 条待同步` : s.lastSyncAt ? `已同步 · ${dayjs(s.lastSyncAt).format('HH:mm')}` : '已连上'
     case 'offline':
       return `连不上家里的 Mac${pending}`

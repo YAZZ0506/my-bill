@@ -26,6 +26,8 @@ const MIGRATIONS: string[] = [
      revoked integer not null default 0
    );
    create table meta (key text primary key, value text not null);`,
+  // 旧备份仍带着原库身份；首次打开任意旧库时，都让手机重新核对一次。
+  `delete from meta where key = 'serverId';`,
 ]
 
 export type DB = DatabaseSync

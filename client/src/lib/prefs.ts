@@ -45,7 +45,15 @@ const listeners = new Set<() => void>()
 export const getPrefs = () => state
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
-  state = { ...state, [key]: value }
+  updatePrefs({ [key]: value })
+}
+
+export function setSyncCheckpoint(syncServerId: string, syncCursor: number): void {
+  updatePrefs({ syncServerId, syncCursor })
+}
+
+function updatePrefs(patch: Partial<Prefs>): void {
+  state = { ...state, ...patch }
   try {
     localStorage.setItem(KEY, JSON.stringify(state))
   } catch {

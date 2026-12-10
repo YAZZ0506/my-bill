@@ -66,6 +66,15 @@ export class LedgerDB extends Dexie {
       })
     // v3：旧的大类表不再需要
     this.version(3).stores({ buckets: null })
+    // v4：分批同步只读待上传的记录，不反复扫已经同步的历史。
+    this.version(4).stores({
+      members: 'id, sort, dirty',
+      methods: 'id, sort, dirty',
+      categories: 'id, sort, dirty',
+      photos: 'id, expenseId, uploaded, dirty',
+      assetAccounts: 'id, sort, dirty',
+      assetSnapshots: 'id, accountId, date, dirty',
+    })
   }
 }
 

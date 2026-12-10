@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { backup } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from './app.ts'
 import { pickExpired } from './backup.ts'
@@ -139,6 +140,68 @@ describe('同步', () => {
     const first = await (await post(app, '/api/sync', '', { since: 0, changes: { expenses: [expense('e1', 100)] } })).json()
     const res = await (await post(app, '/api/sync', '', { since: first.cursor, serverId: 'another-server', changes: {} })).json()
     expect(res.changes.expenses).toHaveLength(1)
+  })
+
+  it('还原同一份备份两次，每次都用新的同步身份，并从头拉取', async () => {
+    const { app, db } = setup('')
+    const first = await (await post(app, '/api/sync', '', { since: 0, changes: { expenses: [expense('before', 100)] } })).json()
+    expect((await post(app, '/api/backup', '', {})).status).toBe(200)
+    const backupDir = join(dir, 'backups', 'db')
+    const [snapshot] = readdirSync(backupDir)
+    const latest = await (
+      await post(app, '/api/sync', '', {
+        since: first.cursor,
+        serverId: first.serverId,
+        changes: { expenses: [expense('after', 200)] },
+      })
+    ).json()
+    expect(latest.serverId).toBe(first.serverId)
+
+    let checkpoint = latest
+    for (const n of [1, 2]) {
+      const path = join(dir, `restored-${n}.db`)
+      copyFileSync(join(backupDir, snapshot), path)
+      const restored = openDb(path)
+      try {
+        const restoredApp = createApp({ ...loadConfig({}), accessCode: '' }, restored, silent)
+        const res = await (
+          await post(restoredApp, '/api/sync', '', { since: checkpoint.cursor, serverId: checkpoint.serverId, changes: {} })
+        ).json()
+        expect(res.serverId).not.toBe(checkpoint.serverId)
+        expect(res.changes.expenses.map((row: { id: string }) => row.id)).toEqual(['before'])
+        checkpoint = res
+      } finally {
+        restored.close()
+      }
+    }
+    db.close()
+  })
+
+  it('打开仍携带原同步身份的旧版备份时换一次身份，正常重启时保留新身份', async () => {
+    const { app, db } = setup('')
+    const original = await (await post(app, '/api/sync', '', { since: 0, changes: { expenses: [expense('e1', 100)] } })).json()
+    // v1 与当前表结构相同，只是不清理同步身份。
+    db.exec('pragma user_version = 1')
+    const path = join(dir, 'legacy.db')
+    await backup(db, path)
+    db.close()
+
+    let serverId: string | undefined
+    for (const n of [1, 2]) {
+      const restored = openDb(path)
+      try {
+        const restoredApp = createApp({ ...loadConfig({}), accessCode: '' }, restored, silent)
+        const res = await (
+          await post(restoredApp, '/api/sync', '', { since: original.cursor, serverId: original.serverId, changes: {} })
+        ).json()
+        expect(res.serverId).not.toBe(original.serverId)
+        expect(res.changes.expenses).toHaveLength(1)
+        if (n === 1) serverId = res.serverId
+        else expect(res.serverId).toBe(serverId)
+      } finally {
+        restored.close()
+      }
+    }
   })
 })
 

@@ -2,23 +2,15 @@
 // 本地优先：记账、改账都先写进手机，同步失败也不影响使用，下次再推。
 import type { Table } from 'dexie'
 import { useSyncExternalStore } from 'react'
-import { db } from '@/db/db'
-import { clearDemo } from '@/db/demo'
+import { db } from '../db/db'
+import { clearDemo } from '../db/demo'
 import { LockedError, OfflineError, api, getStatus } from './api'
-import { getPrefs, setPref } from './prefs'
-
-const KINDS = ['members', 'methods', 'categories', 'expenses', 'photos', 'assetAccounts', 'assetSnapshots'] as const
-type Kind = (typeof KINDS)[number]
-
-interface Row {
-  id: string
-  updatedAt: number
-  dirty: 0 | 1
-  demo?: 0 | 1
-  [key: string]: unknown
-}
+import { getPrefs, setSyncCheckpoint } from './prefs'
+import { KINDS, type Changes, type Kind, type Pushed, type Row, makeSyncBatch } from './syncBatch'
 
 const table = (kind: Kind) => db[kind] as unknown as Table<Row, string>
+const rowKey = (kind: Kind, id: string) => `${kind}|${id}`
+const pendingRows = (kind: Kind) => table(kind).where('dirty').equals(1).and((row) => row.demo !== 1)
 
 export type SyncPhase = 'unknown' | 'syncing' | 'idle' | 'offline' | 'locked' | 'error'
 
@@ -62,34 +54,30 @@ export async function checkServer(): Promise<SyncPhase> {
 
 async function countPending(): Promise<number> {
   let n = 0
-  for (const kind of KINDS) n += await table(kind).filter((r) => r.dirty === 1 && r.demo !== 1).count()
+  for (const kind of KINDS) n += await pendingRows(kind).count()
   return n
 }
 
-async function collectDirty(): Promise<Partial<Record<Kind, Row[]>>> {
-  const changes: Partial<Record<Kind, Row[]>> = {}
-  for (const kind of KINDS) {
-    const rows = await table(kind).filter((r) => r.dirty === 1 && r.demo !== 1).toArray()
-    if (!rows.length) continue
-    // 照片文件单独上传，这里只同步照片的信息
-    changes[kind] = kind === 'photos' ? rows.map(({ blob: _b, thumb: _t, ...meta }) => meta as Row) : rows
-  }
-  return changes
+async function collectDirty(since: number, serverId: string | null, failed: Set<string>) {
+  return makeSyncBatch(since, serverId, (kind, limit) =>
+    pendingRows(kind).and((row) => !failed.has(rowKey(kind, row.id))).limit(limit).toArray(),
+  )
 }
 
 interface SyncResponse {
   serverId: string
   cursor: number
   more: boolean
-  changes: Partial<Record<Kind, Row[]>>
-  rejected: number
+  changes: Changes
+  errors: { kind: Kind; id: string }[]
 }
 
-async function applyResponse(pushed: Partial<Record<Kind, Row[]>>, res: SyncResponse): Promise<void> {
+async function applyResponse(pushed: Pushed, res: SyncResponse, failed: Set<string>): Promise<void> {
   await db.transaction('rw', KINDS.map(table), async () => {
-    // 推上去的记录：没有在同步期间又被改过，就标成已同步
+    // 服务端没有拒收、且没有在同步期间又改过的记录，才标成已同步。
     for (const kind of KINDS) {
       for (const row of pushed[kind] ?? []) {
+        if (failed.has(rowKey(kind, row.id))) continue
         await table(kind)
           .where(':id')
           .equals(row.id)
@@ -102,7 +90,7 @@ async function applyResponse(pushed: Partial<Record<Kind, Row[]>>, res: SyncResp
     for (const kind of KINDS) {
       for (const remote of res.changes[kind] ?? []) {
         const local = await table(kind).get(remote.id)
-        if (local && local.dirty === 1 && local.updatedAt > remote.updatedAt) continue
+        if (local?.dirty === 1 && (local.updatedAt >= remote.updatedAt || failed.has(rowKey(kind, remote.id)))) continue
         const keep =
           kind === 'photos'
             ? { blob: local?.blob, thumb: local?.thumb, uploaded: local ? (local.uploaded as 0 | 1) : 1 }
@@ -116,13 +104,28 @@ async function applyResponse(pushed: Partial<Record<Kind, Row[]>>, res: SyncResp
 /** 服务器的数据库换过（比如从备份恢复）：本机所有记录都重新推一遍，把服务器补齐 */
 async function markAllDirty(): Promise<void> {
   await db.transaction('rw', KINDS.map(table), async () => {
-    for (const kind of KINDS) await table(kind).filter((r) => r.demo !== 1).modify({ dirty: 1 })
+    for (const kind of KINDS) {
+      if (kind === 'photos') {
+        await db.photos.filter((p) => p.demo !== 1).modify((p) => {
+          p.dirty = 1
+          if (!p.deleted && p.blob && p.thumb) p.uploaded = 0
+        })
+      } else {
+        await table(kind).filter((r) => r.demo !== 1).modify({ dirty: 1 })
+      }
+    }
   })
 }
 
 async function uploadPhotos(): Promise<void> {
-  const rows = await db.photos.filter((p) => p.uploaded === 0 && !!p.blob && !!p.thumb && p.demo !== 1 && !p.deleted).toArray()
-  for (const p of rows) {
+  // 逐张读取，恢复后也不用先把所有待传照片装入内存。
+  for (;;) {
+    const p = await db.photos
+      .where('uploaded')
+      .equals(0)
+      .and((row) => !!row.blob && !!row.thumb && row.demo !== 1 && !row.deleted)
+      .first()
+    if (!p) return
     const form = new FormData()
     form.set('full', p.blob as Blob, `${p.id}.jpg`)
     form.set('thumb', p.thumb as Blob, `${p.id}.thumb.jpg`)
@@ -136,28 +139,33 @@ let again = false
 
 async function runSync(): Promise<void> {
   update({ phase: 'syncing', message: null })
+  const failed = new Set<string>()
   try {
-    for (let round = 0; round < 20; round++) {
+    for (;;) {
       const prefs = getPrefs()
-      const changes = await collectDirty()
-      const res = await api<SyncResponse>('/api/sync', {
-        method: 'POST',
-        body: JSON.stringify({ since: prefs.syncCursor, serverId: prefs.syncServerId, changes }),
-      })
-      if (prefs.syncServerId === null) {
+      const { body, pushed, hasMore, oversized } = await collectDirty(prefs.syncCursor, prefs.syncServerId, failed)
+      const res = await api<SyncResponse>('/api/sync', { method: 'POST', body })
+      const firstConnect = prefs.syncServerId === null
+      // 旧备份可能还带着原来的身份；游标倒退时也要重新从头同步。
+      const rewound = prefs.syncServerId === res.serverId && res.cursor < prefs.syncCursor
+      const restored = !firstConnect && (prefs.syncServerId !== res.serverId || rewound)
+      if (firstConnect) {
         // 第一次连上：演示数据清掉；没改过的默认设置以服务器为准，自己记过、改过的（dirty）照常推上去
         await clearDemo()
-        showFirstConnect()
-      } else if (prefs.syncServerId !== res.serverId) {
+      } else if (restored) {
         await markAllDirty()
+        failed.clear()
       }
-      await applyResponse(changes, res)
-      setPref('syncServerId', res.serverId)
-      setPref('syncCursor', res.cursor)
-      if (!res.more && !(await countPending())) break
+      for (const { kind, id } of [...oversized, ...res.errors]) failed.add(rowKey(kind, id))
+      await applyResponse(pushed, res, failed)
+      setSyncCheckpoint(res.serverId, rewound ? 0 : res.cursor)
+      if (firstConnect) showFirstConnect()
+      if (!restored && !hasMore && !res.more) break
     }
     await uploadPhotos()
-    update({ phase: 'idle', lastSyncAt: Date.now(), pending: await countPending() })
+    const pending = await countPending()
+    if (failed.size) update({ phase: 'idle', pending, message: `${failed.size} 条记录未通过校验，未同步` })
+    else update({ phase: 'idle', pending, lastSyncAt: Date.now() })
   } catch (err) {
     const pending = await countPending()
     if (err instanceof LockedError) update({ phase: 'locked', pending })

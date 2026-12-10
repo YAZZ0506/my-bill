@@ -1,8 +1,9 @@
 // 自动备份：数据库每天一份（保留最近 30 份，更早的每月留 1 份、最多 12 个月），照片增量复制。
-import { cp, mkdir, readdir, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { cp, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { backup } from 'node:sqlite'
+import { DatabaseSync, backup } from 'node:sqlite'
 import type { Config } from './config.ts'
 import { type DB, getMeta, setMeta } from './db.ts'
 
@@ -29,7 +30,20 @@ export async function runBackup(db: DB, cfg: Config): Promise<string> {
   const dir = join(cfg.backupDir, 'db')
   await mkdir(dir, { recursive: true })
   const file = join(dir, `ledger-${stamp()}.db`)
-  await backup(db, file)
+  const tmp = `${file}.${randomUUID()}.tmp`
+  try {
+    await backup(db, tmp)
+    const snapshot = new DatabaseSync(tmp)
+    try {
+      // 不把运行中的同步身份写进备份。同一份备份每次恢复都会由 openDb 生成新身份。
+      snapshot.prepare("delete from meta where key = 'serverId'").run()
+    } finally {
+      snapshot.close()
+    }
+    await rename(tmp, file)
+  } finally {
+    await rm(tmp, { force: true })
+  }
   for (const name of pickExpired(await readdir(dir))) await rm(join(dir, name), { force: true })
   const photos = join(cfg.dataDir, 'photos')
   if (existsSync(photos)) {
