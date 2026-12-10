@@ -42,7 +42,8 @@ export default defineConfig({
       },
     }),
   ],
-  server: { host: true, port: 5173 },
+  // 开发时前端跑在 5173，接口转给本机的后端（pnpm dev:server）
+  server: { host: true, port: 5173, proxy: { '/api': 'http://127.0.0.1:5200' } },
   preview: { host: true, port: 4173 },
   build: {
     outDir: r('./dist/client'),

@@ -79,8 +79,9 @@ export interface Expense extends SyncFields {
 export interface Photo extends SyncFields {
   id: string
   expenseId: string
-  blob: Blob
-  thumb: Blob
+  /** 本机拍/选的照片才有；从另一部手机同步过来的照片按需从 Mac 读取 */
+  blob?: Blob
+  thumb?: Blob
   width: number
   height: number
   size: number

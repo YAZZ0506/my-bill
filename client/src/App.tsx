@@ -7,14 +7,17 @@ import { Overlays, showToast } from './components/Toast'
 import { ensureSeed } from './db/seed'
 import { refreshLatestRates, resolvePendingExpenses } from './lib/fx'
 import { getPrefs, usePrefs } from './lib/prefs'
+import { checkServer, startSync, useSyncState } from './lib/sync'
 import AssetDetail from './pages/AssetDetail'
 import AssetEdit from './pages/AssetEdit'
+import Devices from './pages/Devices'
 import Assets from './pages/Assets'
 import ExpenseEditor from './pages/ExpenseEditor'
 import Home from './pages/Home'
 import Me from './pages/Me'
 import { CategoriesPage, CurrencyPage, MethodsPage } from './pages/Settings'
 import Stats from './pages/Stats'
+import Unlock from './pages/Unlock'
 import WhoAmI from './pages/WhoAmI'
 
 /** 汇率一天刷新一次就够；顺便把离线时记的账换成正式汇率 */
@@ -29,12 +32,22 @@ async function syncRates(force = false) {
   }
 }
 
+const onFirstConnect = () => showToast('已连上家里的 Mac，演示数据清掉啦', undefined, 4000)
+
 function useBoot(): boolean {
   const [ready, setReady] = useState(false)
   useEffect(() => {
-    ensureSeed()
-      .catch((err) => console.error('初始化失败', err))
-      .finally(() => setReady(true))
+    void (async () => {
+      try {
+        await ensureSeed()
+      } catch (err) {
+        console.error('初始化失败', err)
+      }
+      // 先看看家里的 Mac 在不在、要不要口令；连不上也照常用本地数据
+      const phase = await checkServer()
+      setReady(true)
+      if (phase !== 'locked') startSync({ onFirstConnect })
+    })()
     void syncRates()
     const onOnline = () => void syncRates(true)
     const onVisible = () => document.visibilityState === 'visible' && void syncRates()
@@ -62,6 +75,7 @@ function UpdatePrompt() {
 export default function App() {
   const ready = useBoot()
   const prefs = usePrefs()
+  const sync = useSyncState()
   const [location] = useLocation()
 
   useEffect(() => {
@@ -80,11 +94,13 @@ export default function App() {
     )
   }
 
-  const withTabs = TAB_PATHS.includes(location)
+  const withTabs = TAB_PATHS.includes(location) && sync.phase !== 'locked' && !!prefs.me
 
   return (
     <div className="relative mx-auto min-h-dvh max-w-[480px] px-4" style={{ paddingBottom: withTabs ? 'calc(84px + env(safe-area-inset-bottom))' : undefined }}>
-      {!prefs.me ? (
+      {sync.phase === 'locked' ? (
+        <Unlock onFirstConnect={onFirstConnect} />
+      ) : !prefs.me ? (
         <WhoAmI />
       ) : (
         <>
@@ -99,6 +115,7 @@ export default function App() {
             <Route path="/me/methods" component={MethodsPage} />
             <Route path="/me/categories" component={CategoriesPage} />
             <Route path="/me/currency" component={CurrencyPage} />
+            <Route path="/me/devices" component={Devices} />
             <Route path="/expense/new" component={ExpenseEditor} />
             <Route path="/expense/:id" component={ExpenseEditor} />
             <Route>

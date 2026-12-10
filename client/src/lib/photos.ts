@@ -3,6 +3,7 @@
 import dayjs from 'dayjs'
 import exifr from 'exifr'
 import { useEffect, useState } from 'react'
+import { photoUrl } from './api'
 
 export interface ProcessedPhoto {
   blob: Blob
@@ -75,6 +76,22 @@ export function useObjectUrl(blob: Blob | undefined | null): string | undefined 
     return () => URL.revokeObjectURL(u)
   }, [blob])
   return blob ? url : undefined
+}
+
+/** 照片地址：本机拍的直接用本地文件，另一部手机传的从 Mac 读取 */
+export function usePhotoSrc(photo: { id: string; blob?: Blob; thumb?: Blob } | null | undefined, size: 'full' | 'thumb'): string | undefined {
+  const blob = size === 'thumb' ? photo?.thumb : photo?.blob
+  const local = useObjectUrl(blob)
+  if (!photo) return undefined
+  return blob ? local : photoUrl(photo.id, size)
+}
+
+/** 原图的 Blob：本机没有就从 Mac 下载 */
+export async function photoBlob(photo: { id: string; blob?: Blob }): Promise<Blob> {
+  if (photo.blob) return photo.blob
+  const res = await fetch(photoUrl(photo.id, 'full'), { credentials: 'same-origin' })
+  if (!res.ok) throw new Error('照片还没传到 Mac 上')
+  return res.blob()
 }
 
 /** 通过系统分享菜单存回相册（iOS 上选「存储图像」） */

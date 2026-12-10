@@ -12,6 +12,9 @@ export interface Prefs {
   weekStart: WeekStart
   lastMethodId: string | null
   fxRefreshedAt: number | null
+  /** 同步进度：上次拉到的版本号，以及对应的服务器 id */
+  syncCursor: number
+  syncServerId: string | null
 }
 
 const DEFAULTS: Prefs = {
@@ -21,6 +24,8 @@ const DEFAULTS: Prefs = {
   weekStart: 1,
   lastMethodId: null,
   fxRefreshedAt: null,
+  syncCursor: 0,
+  syncServerId: null,
 }
 
 const KEY = 'miaowang.prefs'

@@ -45,7 +45,7 @@ export class LedgerDB extends Dexie {
         const hasMembers = (await tx.table('members').count()) > 0
         if (hasMembers) {
           await tx.table('methods').bulkAdd(
-            DEFAULT_METHODS.map((m) => ({ ...m, hidden: 0, createdAt: now, updatedAt: now, deleted: 0, dirty: 1 })),
+            DEFAULT_METHODS.map((m) => ({ ...m, hidden: 0, createdAt: now, updatedAt: now, deleted: 0, dirty: 0 })),
           )
         }
         const buckets = new Map<string, { spenderId: string; payerId: string }>(

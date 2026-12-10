@@ -7,10 +7,9 @@
 ## 现在的进度
 
 - [x] 前端全部页面：明细、记一笔（币种、照片）、统计（周 / 月 / 年 / 信用卡账单期）、支付方式管理、资产、我的 / 设置
-- [x] 数据存在手机本地（IndexedDB），第一次打开会放演示数据，可在「我的」里清除
-- [x] 汇率直接从 Frankfurter（欧洲央行参考汇率）取
-- [ ] 后端：家里的 Mac 上跑的服务、家庭口令、两人同步、照片上传
-- [ ] 开机自启、自动备份、部署文档
+- [x] 本地优先：数据先存在手机里（IndexedDB），离线照样能记
+- [x] 后端：家庭口令、两部手机同步、照片上传、自动备份、开机自启（部署见 [docs/DEPLOY.md](docs/DEPLOY.md)）
+- [ ] 网络：域名 + HTTPS 接到这台 Mac
 
 ## 本地开发
 
@@ -19,20 +18,25 @@
 ```bash
 nvm use
 pnpm install
-pnpm dev        # http://localhost:5173 ，同一 Wi-Fi 下 iPhone 也能打开
-pnpm test       # 单元测试（金额、算式、账单周期等）
+pnpm dev:server # 后端 http://127.0.0.1:5200（需要 .env，见 .env.example）
+pnpm dev        # 前端 http://localhost:5173，/api 自动转给后端；同一网络下 iPhone 也能打开
+pnpm test       # 单元测试（金额、算式、账单周期、同步、口令、照片）
 pnpm typecheck
-pnpm build      # 产物在 dist/client
+pnpm build      # 前端产物在 dist/client
+pnpm start      # 生产模式启动（页面 + 接口一个端口）
 pnpm icons      # 重新生成 App 图标
 ```
+
+部署和常驻见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
 局域网用 http 打开时，iOS 不允许离线缓存（Service Worker 需要 HTTPS），其他功能都能用。
 
 ## 目录
 
 ```
-client/   前端（React + TypeScript + Vite + Tailwind）
+client/   前端（React + TypeScript + Vite + Tailwind + Dexie）
+server/   后端（Node 26 + Hono + node:sqlite），直接运行 TypeScript
 shared/   前后端共用的纯逻辑：货币、算式、日期、账单周期
-scripts/  工具脚本
-docs/     方案
+scripts/  图标生成、launchd 服务管理
+docs/     方案、部署说明
 ```

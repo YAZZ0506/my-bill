@@ -1,7 +1,8 @@
 import type { AvatarId, Member } from '@shared/types'
-import { IconChevronRight, IconDownload, IconTrash } from '@tabler/icons-react'
+import { IconChevronRight, IconDatabase, IconDeviceMobile, IconDownload, IconRefresh, IconTrash } from '@tabler/icons-react'
+import dayjs from 'dayjs'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { AVATARS, AVATAR_IDS, Mascot } from '@/components/Mascot'
 import { Sheet } from '@/components/Sheet'
 import { showToast } from '@/components/Toast'
@@ -9,8 +10,10 @@ import { Segmented, cx, useGo } from '@/components/ui'
 import { db, touched } from '@/db/db'
 import { clearDemo, hasDemo } from '@/db/demo'
 import { useLookup } from '@/db/hooks'
+import { backupNow, lastBackup } from '@/lib/api'
 import { exportCsv } from '@/lib/csv'
 import { setPref, usePrefs } from '@/lib/prefs'
+import { type SyncState, syncNow, useSyncState } from '@/lib/sync'
 
 export default function Me() {
   const lk = useLookup()
@@ -19,6 +22,12 @@ export default function Me() {
   const demo = useLiveQuery(hasDemo, [])
   const [editing, setEditing] = useState<Member | null>(null)
   const [switching, setSwitching] = useState(false)
+  const sync = useSyncState()
+  const online = sync.phase === 'idle' || sync.phase === 'syncing'
+  const [backupAt, setBackupAt] = useState<number | null>(null)
+  useEffect(() => {
+    if (online) lastBackup().then((r) => setBackupAt(r.lastBackupAt), () => {})
+  }, [online])
   if (!lk) return null
   const me = lk.member(prefs.me)
 
@@ -62,6 +71,27 @@ export default function Me() {
         </div>
       </Group>
 
+      <Group title="同步">
+        <Row label="同步状态" left={<IconRefresh size={20} className={sync.phase === 'syncing' ? 'animate-spin' : ''} />} value={syncText(sync)} onClick={() => void syncNow()} />
+        {sync.protected && <Row label="已连接的设备" left={<IconDeviceMobile size={20} />} onClick={() => go('/me/devices')} />}
+        {online && (
+          <Row
+            label="立即备份到 Mac"
+            left={<IconDatabase size={20} />}
+            value={backupAt ? `上次 ${dayjs(backupAt).format('M/D HH:mm')}` : undefined}
+            onClick={async () => {
+              try {
+                const r = await backupNow()
+                setBackupAt(r.at)
+                showToast('备份好啦')
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : '备份失败')
+              }
+            }}
+          />
+        )}
+      </Group>
+
       <Group title="数据">
         <Row label="导出 CSV" left={<IconDownload size={20} />} onClick={() => void exportCsv()} />
         {demo && (
@@ -78,11 +108,11 @@ export default function Me() {
       </Group>
 
       <p className="mt-6 px-4 text-center text-[12px] leading-relaxed text-faint">
-        现在数据只存在这部手机里。
+        记的账先存在这部手机里，再自动同步到家里的 Mac。
         <br />
-        接上家里的 Mac 之后，两部手机会自动同步。
+        没网的时候照样能记，联网后会自动补上。
         <br />
-        喵汪账本 v0.1
+        喵汪账本 v0.2
       </p>
 
       <Sheet open={switching} onClose={() => setSwitching(false)} title="这部手机是谁的">
@@ -147,6 +177,24 @@ function MemberSheet({ member, onClose }: { member: Member; onClose: () => void 
       </button>
     </Sheet>
   )
+}
+
+function syncText(s: SyncState): string {
+  const pending = s.pending ? ` · ${s.pending} 条待同步` : ''
+  switch (s.phase) {
+    case 'syncing':
+      return '正在同步…'
+    case 'idle':
+      return s.pending ? `${s.pending} 条待同步` : s.lastSyncAt ? `已同步 · ${dayjs(s.lastSyncAt).format('HH:mm')}` : '已连上'
+    case 'offline':
+      return `连不上家里的 Mac${pending}`
+    case 'error':
+      return `同步出错${pending}`
+    case 'locked':
+      return '需要家庭口令'
+    default:
+      return '检查中…'
+  }
 }
 
 export function Group({ title, children }: { title: string; children: ReactNode }) {

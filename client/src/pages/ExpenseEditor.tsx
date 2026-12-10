@@ -12,7 +12,7 @@ import { CategoryBadge, MethodBadge, PageHeader, cardFor, cx, memberColors, useB
 import { alive, db, newId, syncFields, touched } from '@/db/db'
 import { useLookup } from '@/db/hooks'
 import { type ResolvedFx, resolveFx } from '@/lib/fx'
-import { processPhoto, useObjectUrl } from '@/lib/photos'
+import { processPhoto, usePhotoSrc } from '@/lib/photos'
 import { setPref, usePrefs } from '@/lib/prefs'
 
 interface Form {
@@ -110,7 +110,8 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
   const autoUsd = fx ? toUsdCents(amount, currency, fx.rate) : null
   const usdPreview = form.manualUsd ?? autoUsd
 
-  const onKey = (k: KeypadKey) => set({ expr: pressKey(form.expr, k, digits), manualUsd: null })
+  // 用函数式更新：连续快速点按时也基于最新的算式
+  const onKey = (k: KeypadKey) => setForm((f) => (f ? { ...f, expr: pressKey(f.expr, k, digits), manualUsd: null } : f))
 
   const pickCurrency = (c: CurrencyCode) => {
     const value = evalExpr(form.expr, digits)
@@ -414,7 +415,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
 }
 
 function Thumb({ photo, onOpen, onRemove }: { photo: DraftPhoto; onOpen: () => void; onRemove: () => void }) {
-  const url = useObjectUrl(photo.thumb)
+  const url = usePhotoSrc(photo, 'thumb')
   return (
     <div className="relative h-10 w-10 shrink-0">
       <button type="button" onClick={onOpen} className="h-10 w-10 overflow-hidden rounded-lg border-[1.5px] border-ink bg-white" aria-label="查看照片">

@@ -2,7 +2,8 @@
 import type { Photo } from '@shared/types'
 import { IconMapPin, IconShare, IconX } from '@tabler/icons-react'
 import { type ReactNode, useEffect } from 'react'
-import { sharePhoto, useObjectUrl } from '@/lib/photos'
+import { photoBlob, sharePhoto, usePhotoSrc } from '@/lib/photos'
+import { showToast } from './Toast'
 
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: ReactNode; children: ReactNode }) {
   useEffect(() => {
@@ -27,16 +28,23 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   )
 }
 
-export function PhotoViewer({ photo, onClose }: { photo: Pick<Photo, 'blob' | 'takenAt' | 'lat' | 'lng'> | null; onClose: () => void }) {
-  const url = useObjectUrl(photo?.blob)
+export function PhotoViewer({ photo, onClose }: { photo: Pick<Photo, 'id' | 'blob' | 'takenAt' | 'lat' | 'lng'> | null; onClose: () => void }) {
+  const url = usePhotoSrc(photo, 'full')
   if (!photo) return null
+  const share = async () => {
+    try {
+      await sharePhoto(await photoBlob(photo))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '存不了')
+    }
+  }
   return (
     <div className="anim-fade fixed inset-0 z-50 flex flex-col bg-black">
       <div className="safe-top flex items-center justify-between px-4 pb-2 text-white">
         <button type="button" onClick={onClose} aria-label="关闭" className="press">
           <IconX size={26} />
         </button>
-        <button type="button" onClick={() => sharePhoto(photo.blob)} className="press flex items-center gap-1 text-[14px]">
+        <button type="button" onClick={share} className="press flex items-center gap-1 text-[14px]">
           <IconShare size={20} />
           存到相册
         </button>
