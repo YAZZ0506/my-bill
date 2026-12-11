@@ -33,7 +33,11 @@ export default function Devices() {
   return (
     <div className="pb-8">
       <PageHeader title="已连接的设备" back="/me" />
-      {error && <Empty avatar="dog-shiba" title="连不上家里的 Mac">{error}</Empty>}
+      {error && (
+        <Empty avatar="dog-shiba" title="连不上家里的 Mac">
+          回家连上 Wi-Fi 后再来看
+        </Empty>
+      )}
       {devices && (
         <div className="card overflow-hidden">
           {devices.map((d) => (

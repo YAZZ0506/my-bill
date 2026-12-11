@@ -1,11 +1,12 @@
 // 和 Mac 同步：推本地改过的记录（dirty = 1），拉回对方的新改动；照片文件单独上传。
 // 本地优先：记账、改账都先写进手机，同步失败也不影响使用，下次再推。
+// Mac 只在家里的局域网能连上：出门时连不上是常态，回家连上 Wi-Fi 后自动补齐。
 import type { Table } from 'dexie'
 import { useSyncExternalStore } from 'react'
 import { db } from '../db/db'
 import { clearDemo } from '../db/demo'
-import { LockedError, OfflineError, api, getStatus } from './api'
-import { getPrefs, setSyncCheckpoint } from './prefs'
+import { LockedError, OfflineError, api, getStatus, photoUrl } from './api'
+import { getPrefs, setPref, setSyncCheckpoint } from './prefs'
 import { KINDS, type Changes, type Kind, type Pushed, type Row, makeSyncBatch } from './syncBatch'
 
 const table = (kind: Kind) => db[kind] as unknown as Table<Row, string>
@@ -23,7 +24,7 @@ export interface SyncState {
   message: string | null
 }
 
-let state: SyncState = { phase: 'unknown', protected: null, lastSyncAt: null, pending: 0, message: null }
+let state: SyncState = { phase: 'unknown', protected: null, lastSyncAt: getPrefs().lastSyncAt, pending: 0, message: null }
 const listeners = new Set<() => void>()
 const update = (patch: Partial<SyncState>) => {
   state = { ...state, ...patch }
@@ -138,6 +139,12 @@ let running: Promise<void> | null = null
 let again = false
 
 async function runSync(): Promise<void> {
+  // 先用短超时探一下 Mac 在不在：出门时直接显示「未连上 Mac」，不用等同步请求超时
+  const reachable = await checkServer()
+  if (reachable !== 'idle') {
+    update({ pending: await countPending() })
+    return
+  }
   update({ phase: 'syncing', message: null })
   const failed = new Set<string>()
   try {
@@ -165,12 +172,38 @@ async function runSync(): Promise<void> {
     await uploadPhotos()
     const pending = await countPending()
     if (failed.size) update({ phase: 'idle', pending, message: `${failed.size} 条记录未通过校验，未同步` })
-    else update({ phase: 'idle', pending, lastSyncAt: Date.now() })
+    else {
+      const now = Date.now()
+      setPref('lastSyncAt', now)
+      update({ phase: 'idle', pending, lastSyncAt: now })
+    }
+    void downloadThumbs()
   } catch (err) {
     const pending = await countPending()
     if (err instanceof LockedError) update({ phase: 'locked', pending })
     else if (err instanceof OfflineError) update({ phase: 'offline', pending })
     else update({ phase: 'error', pending, message: err instanceof Error ? err.message : String(err) })
+  }
+}
+
+let downloading = false
+
+/** 在家连得上 Mac 时，把另一部手机拍的照片缩略图存到这部手机上，出门也能看 */
+async function downloadThumbs(): Promise<void> {
+  if (downloading) return
+  downloading = true
+  try {
+    const ids = await db.photos.filter((p) => !p.thumb && !p.deleted && p.demo !== 1).primaryKeys()
+    for (const id of ids) {
+      const res = await fetch(photoUrl(id, 'thumb'), { credentials: 'same-origin', signal: AbortSignal.timeout(20_000) })
+      // 404：对方手机还没把照片传上来，下次同步再取
+      if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) continue
+      await db.photos.update(id, { thumb: await res.blob() })
+    }
+  } catch {
+    // 中途断了就下次再说
+  } finally {
+    downloading = false
   }
 }
 

@@ -3,6 +3,7 @@
 import dayjs from 'dayjs'
 import exifr from 'exifr'
 import { useEffect, useState } from 'react'
+import { db } from '../db/db'
 import { photoUrl } from './api'
 
 export interface ProcessedPhoto {
@@ -78,20 +79,55 @@ export function useObjectUrl(blob: Blob | undefined | null): string | undefined 
   return blob ? url : undefined
 }
 
-/** 照片地址：本机拍的直接用本地文件，另一部手机传的从 Mac 读取 */
-export function usePhotoSrc(photo: { id: string; blob?: Blob; thumb?: Blob } | null | undefined, size: 'full' | 'thumb'): string | undefined {
-  const blob = size === 'thumb' ? photo?.thumb : photo?.blob
-  const local = useObjectUrl(blob)
+/** 缩略图地址：本机有就用本地的（自己拍的，或在家时已经存下来的），没有就从 Mac 读取 */
+export function useThumbSrc(photo: { id: string; thumb?: Blob } | null | undefined): string | undefined {
+  const local = useObjectUrl(photo?.thumb)
   if (!photo) return undefined
-  return blob ? local : photoUrl(photo.id, size)
+  return photo.thumb ? local : photoUrl(photo.id, 'thumb')
 }
 
-/** 原图的 Blob：本机没有就从 Mac 下载 */
-export async function photoBlob(photo: { id: string; blob?: Blob }): Promise<Blob> {
-  if (photo.blob) return photo.blob
-  const res = await fetch(photoUrl(photo.id, 'full'), { credentials: 'same-origin' })
-  if (!res.ok) throw new Error('照片还没传到 Mac 上')
-  return res.blob()
+/** 从 Mac 取原图；取到就存进这部手机，出门也能看。连不上（不在家）或对方还没传上来时返回 null */
+async function fetchFullAndKeep(id: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(photoUrl(id, 'full'), { credentials: 'same-origin', signal: AbortSignal.timeout(20_000) })
+    if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) return null
+    const blob = await res.blob()
+    await db.photos.update(id, { blob }).catch(() => {})
+    return blob
+  } catch {
+    return null
+  }
+}
+
+export interface FullPhoto {
+  /** 能显示的图：原图；拿不到原图时退回缩略图 */
+  url?: string
+  /** 原图（存相册用） */
+  blob?: Blob
+  status: 'loading' | 'ready' | 'unavailable'
+}
+
+/** 看大图：本机有原图直接用；没有就从 Mac 取一次存下来；不在家拿不到时先给缩略图 */
+export function useFullPhoto(photo: { id: string; blob?: Blob; thumb?: Blob } | null | undefined): FullPhoto {
+  const [fetched, setFetched] = useState<{ id: string; blob: Blob | null } | null>(null)
+  const id = photo?.id
+  const hasLocal = !!photo?.blob
+  useEffect(() => {
+    if (!id || hasLocal) return
+    let cancelled = false
+    void fetchFullAndKeep(id).then((blob) => {
+      if (!cancelled) setFetched({ id, blob })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [id, hasLocal])
+  const done = fetched?.id === id ? fetched : null
+  const blob = photo?.blob ?? done?.blob ?? undefined
+  const status = blob ? 'ready' : done ? 'unavailable' : 'loading'
+  const fullUrl = useObjectUrl(blob)
+  const thumbUrl = useObjectUrl(status === 'unavailable' ? photo?.thumb : undefined)
+  return { url: blob ? fullUrl : thumbUrl, blob, status }
 }
 
 /** 通过系统分享菜单存回相册（iOS 上选「存储图像」） */

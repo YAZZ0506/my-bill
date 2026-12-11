@@ -1,8 +1,8 @@
 // 从底部弹出的面板，以及看大图的全屏层
 import type { Photo } from '@shared/types'
-import { IconMapPin, IconShare, IconX } from '@tabler/icons-react'
+import { IconMapPin, IconPhotoOff, IconShare, IconX } from '@tabler/icons-react'
 import { type ReactNode, useEffect } from 'react'
-import { photoBlob, sharePhoto, usePhotoSrc } from '@/lib/photos'
+import { sharePhoto, useFullPhoto } from '@/lib/photos'
 import { showToast } from './Toast'
 
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: ReactNode; children: ReactNode }) {
@@ -28,12 +28,16 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   )
 }
 
-export function PhotoViewer({ photo, onClose }: { photo: Pick<Photo, 'id' | 'blob' | 'takenAt' | 'lat' | 'lng'> | null; onClose: () => void }) {
-  const url = usePhotoSrc(photo, 'full')
+export function PhotoViewer({ photo, onClose }: { photo: Pick<Photo, 'id' | 'blob' | 'thumb' | 'takenAt' | 'lat' | 'lng'> | null; onClose: () => void }) {
+  const full = useFullPhoto(photo)
   if (!photo) return null
   const share = async () => {
+    if (!full.blob) {
+      showToast(full.status === 'loading' ? '原图还在加载' : '原图在家里的 Mac 上，回家连上 Wi-Fi 再存')
+      return
+    }
     try {
-      await sharePhoto(await photoBlob(photo))
+      await sharePhoto(full.blob)
     } catch (err) {
       showToast(err instanceof Error ? err.message : '存不了')
     }
@@ -49,8 +53,14 @@ export function PhotoViewer({ photo, onClose }: { photo: Pick<Photo, 'id' | 'blo
           存到相册
         </button>
       </div>
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto" style={{ touchAction: 'pinch-zoom' }}>
-        {url && <img src={url} alt="照片" className="max-h-full max-w-full object-contain" />}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto" style={{ touchAction: 'pinch-zoom' }}>
+        {full.url && <img src={full.url} alt="照片" className="max-h-full max-w-full object-contain" />}
+        {full.status === 'unavailable' && (
+          <div className={full.url ? 'absolute inset-x-4 bottom-3 rounded-xl bg-black/60 px-3 py-2 text-center text-[13px] text-white/90' : 'flex flex-col items-center gap-2 px-8 text-center text-[14px] text-white/80'}>
+            {!full.url && <IconPhotoOff size={40} stroke={1.5} />}
+            {full.url ? '这是缩略图，原图在家里的 Mac 上，回家连上 Wi-Fi 后能看' : '这张照片在家里的 Mac 上，回家连上 Wi-Fi 后能看'}
+          </div>
+        )}
       </div>
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 pt-2 text-[13px] text-white/80" style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}>
         <span>{photo.takenAt ? `拍摄于 ${photo.takenAt}` : '没有拍摄时间'}</span>

@@ -91,6 +91,7 @@ export default function Me() {
           />
         )}
       </Group>
+      {sync.phase === 'offline' && <p className="mt-1.5 px-1 text-[12px] text-mute">在家连上 Wi-Fi 时会自动同步，不用管它</p>}
 
       <Group title="数据">
         <Row label="导出 CSV" left={<IconDownload size={20} />} onClick={() => void exportCsv()} />
@@ -108,9 +109,9 @@ export default function Me() {
       </Group>
 
       <p className="mt-6 px-4 text-center text-[12px] leading-relaxed text-faint">
-        记的账先存在这部手机里，再自动同步到家里的 Mac。
+        记的账先存在这部手机里，在家连上 Wi-Fi 时自动同步到家里的 Mac。
         <br />
-        没网的时候照样能记，联网后会自动补上。
+        出门在外照样能记，回家后会自动补上。
         <br />
         喵汪账本 v0.2
       </p>
@@ -179,6 +180,12 @@ function MemberSheet({ member, onClose }: { member: Member; onClose: () => void 
   )
 }
 
+/** 上次同步的时间：今天只写时分，更早的写日期 */
+function syncedAt(at: number): string {
+  const d = dayjs(at)
+  return d.isSame(dayjs(), 'day') ? d.format('HH:mm') : d.isSame(dayjs().subtract(1, 'day'), 'day') ? `昨天 ${d.format('HH:mm')}` : d.format('M/D HH:mm')
+}
+
 function syncText(s: SyncState): string {
   const pending = s.pending ? ` · ${s.pending} 条待同步` : ''
   switch (s.phase) {
@@ -186,9 +193,11 @@ function syncText(s: SyncState): string {
       return '正在同步…'
     case 'idle':
       if (s.message) return s.message
-      return s.pending ? `${s.pending} 条待同步` : s.lastSyncAt ? `已同步 · ${dayjs(s.lastSyncAt).format('HH:mm')}` : '已连上'
+      return s.pending ? `${s.pending} 条待同步` : s.lastSyncAt ? `已同步 · ${syncedAt(s.lastSyncAt)}` : '已连上'
     case 'offline':
-      return `连不上家里的 Mac${pending}`
+      // 出门时连不上家里的 Mac 是正常的，回家连上 Wi-Fi 会自动同步
+      if (s.pending) return `未连上 Mac${pending}`
+      return s.lastSyncAt ? `未连上 Mac · 上次 ${syncedAt(s.lastSyncAt)}` : '未连上 Mac'
     case 'error':
       return `同步出错${pending}`
     case 'locked':

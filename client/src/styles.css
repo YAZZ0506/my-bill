@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* 矮屏幕（iPhone 15 Pro / 16 Pro 这类 6.1–6.3 寸）：顶栏收紧。
+   16 Pro Max 主屏幕模式下可视高度 894pt，不受影响；15 Pro 是 793pt。
+   键盘弹出只缩小可视区域，不改布局高度，所以不会来回跳。 */
+@custom-variant short (@media (max-height: 880px));
+
 @theme {
   --color-cream: #fff8ee;
   --color-ink: #4a3b33;
@@ -98,6 +103,13 @@
   }
   .safe-top {
     padding-top: max(14px, env(safe-area-inset-top));
+  }
+  /* 从主屏幕打开时系统状态栏不透明、占在页面上方，安全区是 0；
+     状态栏本身已经留够了空，页面不用再空 14px */
+  @media (max-height: 880px) {
+    .safe-top {
+      padding-top: max(6px, env(safe-area-inset-top));
+    }
   }
 }
 

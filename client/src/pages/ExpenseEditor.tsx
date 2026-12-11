@@ -2,7 +2,7 @@ import { evalExpr, hasOperator, pressKey, type KeypadKey } from '@shared/calc'
 import { CURRENCIES, CURRENCY_LIST, formatMoney, fromMinor, minorToInput, toUsdCents } from '@shared/currency'
 import { addDays, monthDay, todayStr } from '@shared/dates'
 import type { CurrencyCode, Expense, Photo } from '@shared/types'
-import { IconCalendar, IconCameraPlus, IconChevronDown, IconPencil, IconSettings, IconTrash, IconX } from '@tabler/icons-react'
+import { IconCalendar, IconCameraPlus, IconChevronDown, IconPencil, IconPhoto, IconSettings, IconTrash, IconX } from '@tabler/icons-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Keypad } from '@/components/Keypad'
 import { Mascot } from '@/components/Mascot'
@@ -12,7 +12,7 @@ import { CategoryBadge, MethodBadge, PageHeader, cardFor, cx, memberColors, useB
 import { alive, db, newId, syncFields, touched } from '@/db/db'
 import { useLookup } from '@/db/hooks'
 import { type ResolvedFx, resolveFx } from '@/lib/fx'
-import { processPhoto, usePhotoSrc } from '@/lib/photos'
+import { processPhoto, useThumbSrc } from '@/lib/photos'
 import { setPref, usePrefs } from '@/lib/prefs'
 
 interface Form {
@@ -415,11 +415,18 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
 }
 
 function Thumb({ photo, onOpen, onRemove }: { photo: DraftPhoto; onOpen: () => void; onRemove: () => void }) {
-  const url = usePhotoSrc(photo, 'thumb')
+  const url = useThumbSrc(photo)
+  // 不在家时，另一部手机拍的照片（还没存到这部手机上）读不到
+  const [broken, setBroken] = useState<string | null>(null)
   return (
     <div className="relative h-10 w-10 shrink-0">
-      <button type="button" onClick={onOpen} className="h-10 w-10 overflow-hidden rounded-lg border-[1.5px] border-ink bg-white" aria-label="查看照片">
-        {url && <img src={url} alt="" className="h-full w-full object-cover" />}
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border-[1.5px] border-ink bg-white text-faint"
+        aria-label="查看照片"
+      >
+        {url && broken !== url ? <img src={url} alt="" className="h-full w-full object-cover" onError={() => setBroken(url)} /> : <IconPhoto size={20} />}
       </button>
       <button
         type="button"

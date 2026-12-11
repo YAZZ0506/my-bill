@@ -15,6 +15,8 @@ export interface Prefs {
   /** 同步进度：上次拉到的版本号，以及对应的服务器 id */
   syncCursor: number
   syncServerId: string | null
+  /** 上次和 Mac 同步成功的时间：不在家时也能看到账是哪天同步的 */
+  lastSyncAt: number | null
 }
 
 const DEFAULTS: Prefs = {
@@ -26,6 +28,7 @@ const DEFAULTS: Prefs = {
   fxRefreshedAt: null,
   syncCursor: 0,
   syncServerId: null,
+  lastSyncAt: null,
 }
 
 const KEY = 'miaowang.prefs'

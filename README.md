@@ -9,7 +9,7 @@
 - [x] 前端全部页面：明细、记一笔（币种、照片）、统计（周 / 月 / 年 / 信用卡账单期）、支付方式管理、资产、我的 / 设置
 - [x] 本地优先：数据先存在手机里（IndexedDB），离线照样能记
 - [x] 后端：家庭口令、两部手机同步、照片上传、自动备份、开机自启（部署见 [docs/DEPLOY.md](docs/DEPLOY.md)）
-- [ ] 网络：域名 + HTTPS 接到这台 Mac
+- [x] 网络：走家里局域网，手机在家连上 Wi-Fi 时同步，出门照常记、回家自动补上（见 [docs/DEPLOY.md](docs/DEPLOY.md#局域网用法现在的方案)）
 
 ## 本地开发
 
@@ -29,7 +29,7 @@ pnpm icons      # 重新生成 App 图标
 
 部署和常驻见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
-局域网用 http 打开时，iOS 不允许离线缓存（Service Worker 需要 HTTPS），其他功能都能用。
+局域网用 http 打开时，iOS 不允许离线缓存（Service Worker 需要 HTTPS）：账照样存在手机里，但 App 被系统清出后台后，在外面可能打不开页面。
 
 ## 目录
 

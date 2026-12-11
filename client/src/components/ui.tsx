@@ -30,7 +30,7 @@ export function useGo() {
 export function PageHeader({ title, back, right }: { title: ReactNode; back?: string; right?: ReactNode }) {
   const goBack = useBack(back)
   return (
-    <div className="safe-top sticky top-0 z-20 -mx-4 mb-3 flex items-center justify-between bg-cream/95 px-4 pb-2 backdrop-blur">
+    <div className="safe-top sticky top-0 z-20 -mx-4 mb-3 flex items-center justify-between bg-cream/95 px-4 pb-2 backdrop-blur short:mb-2 short:pb-1.5">
       <div className="w-16">
         {back !== undefined && (
           <button type="button" onClick={goBack} className="press -ml-1 flex items-center text-[15px]" aria-label="返回">
@@ -38,7 +38,7 @@ export function PageHeader({ title, back, right }: { title: ReactNode; back?: st
           </button>
         )}
       </div>
-      <h1 className="text-[17px] font-semibold">{title}</h1>
+      <h1 className="text-[17px] font-semibold short:leading-6">{title}</h1>
       <div className="flex w-16 justify-end">{right}</div>
     </div>
   )

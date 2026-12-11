@@ -1,8 +1,9 @@
-// 和家里 Mac 上的服务通信。页面和接口在同一个域名下，所以都用相对路径。
+// 和家里 Mac 上的服务通信。页面和接口在同一个地址下，所以都用相对路径。
+// Mac 只在家里的局域网能连上，出门时连不上是正常情况。
 
 /** 服务器要求先输家庭口令 */
 export class LockedError extends Error {}
-/** 连不上服务器（没网、Mac 关机，或者开发时没开后端） */
+/** 连不上家里的 Mac（不在家、Mac 关机，或者开发时没开后端） */
 export class OfflineError extends Error {}
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -15,7 +16,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       signal: init.signal ?? AbortSignal.timeout(20_000),
     })
   } catch {
-    throw new OfflineError('连不上服务器')
+    throw new OfflineError('连不上家里的 Mac，回家连上 Wi-Fi 再试')
   }
   if (res.status === 401) {
     // 输口令接口的 401 是「口令不对」，其他接口的 401 是「还没输过口令」

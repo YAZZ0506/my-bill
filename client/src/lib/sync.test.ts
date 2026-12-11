@@ -4,17 +4,20 @@ import { getPrefs, setSyncCheckpoint } from './prefs'
 import { syncNow, useSyncState } from './sync'
 import { KINDS, MAX_PUSH_BYTES, MAX_PUSH_ROWS, type Changes, type Kind, type Row, makeSyncBatch } from './syncBatch'
 
-const { records, request } = vi.hoisted(() => ({
+const { records, request, status, fetchMock } = vi.hoisted(() => ({
   records: new Map<Kind, Map<string, Row>>(),
   request: vi.fn(),
+  status: vi.fn(),
+  fetchMock: vi.fn(),
 }))
 
 vi.hoisted(() => vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() }))
+vi.hoisted(() => vi.stubGlobal('fetch', fetchMock))
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react')>()),
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }))
-vi.mock('./api', async (importOriginal) => ({ ...(await importOriginal<typeof import('./api')>()), api: request }))
+vi.mock('./api', async (importOriginal) => ({ ...(await importOriginal<typeof import('./api')>()), api: request, getStatus: status }))
 vi.mock('../db/demo', () => ({ clearDemo: vi.fn() }))
 vi.mock('../db/db', async () => {
   const { KINDS } = await import('./syncBatch')
@@ -26,6 +29,7 @@ vi.mock('../db/db', async () => {
         limit: (n: number) => collection(() => read().slice(0, n)),
         toArray: async () => read().map((row) => ({ ...row })),
         count: async () => read().length,
+        primaryKeys: async () => read().map((row) => row.id),
         first: async () => read()[0],
         modify: async (change: Partial<Row> | ((row: Row) => void)) => {
           for (const row of read()) {
@@ -58,6 +62,9 @@ const response = (cursor: number, extra: { serverId?: string; changes?: Changes;
 beforeEach(() => {
   for (const kind of KINDS) records.set(kind, new Map())
   request.mockReset()
+  status.mockReset().mockResolvedValue({ version: 'test', serverId: 'home', protected: true, unlocked: true })
+  // 默认拉不到照片（测试里没有 Mac）
+  fetchMock.mockReset().mockRejectedValue(new TypeError('fetch failed'))
   setSyncCheckpoint('home', 5)
 })
 afterAll(() => {
@@ -121,6 +128,28 @@ describe('分批同步', () => {
       since: 6, changes: { expenses: [{ id: `e${MAX_PUSH_ROWS}` }] },
     })
     expect(get('expenses', `e${MAX_PUSH_ROWS}`)?.dirty).toBe(0)
+  })
+
+  it('连不上家里的 Mac（不在家）时不发同步请求，只更新待同步条数', async () => {
+    put('expenses', row('e-away'))
+    status.mockRejectedValueOnce(new OfflineError())
+    await syncNow()
+    expect(request).not.toHaveBeenCalled()
+    expect(useSyncState()).toMatchObject({ phase: 'offline', pending: 1 })
+    expect(get('expenses', 'e-away')?.dirty).toBe(1)
+  })
+
+  it('同步成功后记下时间，并把另一部手机照片的缩略图存到本机', async () => {
+    put('photos', row('other-phone', { dirty: 0, uploaded: 1 }), row('gone', { dirty: 0, uploaded: 1, deleted: 1 }))
+    request.mockResolvedValueOnce(response(6))
+    fetchMock.mockImplementation(async () => new Response(new Blob(['jpeg']), { headers: { 'content-type': 'image/jpeg' } }))
+    await syncNow()
+    expect(useSyncState()).toMatchObject({ phase: 'idle', lastSyncAt: getPrefs().lastSyncAt })
+    expect(getPrefs().lastSyncAt).toBeTypeOf('number')
+    await vi.waitFor(() => expect(get('photos', 'other-phone')?.thumb).toBeInstanceOf(Blob))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/photos/other-phone?size=thumb')
+    expect(get('photos', 'gone')?.thumb).toBeUndefined()
   })
 
   it.each([{ serverId: 'restored', since: 3 }, { serverId: 'home', since: 0 }])(
