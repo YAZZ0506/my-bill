@@ -60,7 +60,7 @@ export function archivedOn(a: AssetAccount): string | null {
 const RATE_GAP_DAYS = 7
 
 /** 某个平台的一笔原币金额，在某一天折成显示币种是多少 */
-function valueOn(input: TrendInput, a: AssetAccount, s: AssetSnapshot, minor: number, date: string): number {
+export function valueOn(input: Pick<TrendInput, 'currency' | 'rateOn'>, a: AssetAccount, s: AssetSnapshot, minor: number, date: string): number {
   if (a.currency === input.currency) return minor
   let usd = minor
   if (a.currency !== 'USD') {

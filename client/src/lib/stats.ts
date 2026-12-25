@@ -1,15 +1,29 @@
-import type { Expense } from '@shared/types'
+import { fromUsdCents } from '@shared/currency'
+import type { CurrencyCode, Expense } from '@shared/types'
 
-export const sumUsd = (list: Expense[]) => list.reduce((s, e) => s + e.amountUsd, 0)
+export type DisplayExpense = Expense & { displayAmount: number }
 
-export function groupSum<K>(list: Expense[], key: (e: Expense) => K): Map<K, number> {
+/** 每笔先取显示币种下的最小单位，与明细显示一致；同币种直接用原金额。 */
+export function displayExpenses(list: Expense[], currency: CurrencyCode, ratePerUsd: number): DisplayExpense[] {
+  return list.map((e) => ({
+    ...e,
+    displayAmount: e.currency === currency ? e.amount : fromUsdCents(e.amountUsd, currency, ratePerUsd),
+  }))
+}
+
+export const sumExpenses = (list: DisplayExpense[]) => list.reduce((s, e) => s + e.displayAmount, 0)
+
+export function groupSum<K>(list: DisplayExpense[], key: (e: DisplayExpense) => K): Map<K, number> {
   const m = new Map<K, number>()
-  for (const e of list) m.set(key(e), (m.get(key(e)) ?? 0) + e.amountUsd)
+  for (const e of list) {
+    const k = key(e)
+    m.set(k, (m.get(k) ?? 0) + e.displayAmount)
+  }
   return m
 }
 
-export function groupList<K>(list: Expense[], key: (e: Expense) => K): Map<K, Expense[]> {
-  const m = new Map<K, Expense[]>()
+export function groupList<K, T extends Expense>(list: T[], key: (e: T) => K): Map<K, T[]> {
+  const m = new Map<K, T[]>()
   for (const e of list) {
     const k = key(e)
     const arr = m.get(k)

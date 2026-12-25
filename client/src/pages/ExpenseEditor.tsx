@@ -467,7 +467,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
             </button>
           ))}
         </div>
-        <p className="mt-2 px-1 text-[12px] text-mute">外币会按消费当天的汇率换算成美元统计。默认币种在「我的 → 币种与汇率」里改。</p>
+        <p className="mt-2 px-1 text-[12px] text-mute">统计时，和显示币种相同的账直接用原金额；其他币种通过入账时保存的美元金额折算。默认币种在「我的 → 币种与汇率」里改。</p>
       </Sheet>
 
       <Sheet open={manualOpen} onClose={() => setManualOpen(false)} title="按账单实际扣款修正">

@@ -8,21 +8,21 @@ import { Keypad } from '@/components/Keypad'
 import { Mascot } from '@/components/Mascot'
 import { Sheet } from '@/components/Sheet'
 import { showCelebrate, showToast } from '@/components/Toast'
-import { Empty, PageHeader, ToneText, cx, signedMoney, toneOf, useGo, useMoney } from '@/components/ui'
+import { Empty, PageHeader, ToneText, cx, signedMoney, toneOf, useGo } from '@/components/ui'
 import { db, touched } from '@/db/db'
 import { useLookup, useToday } from '@/db/hooks'
-import { archivedOn, buildTrend } from '@/lib/assetTrend'
-import { currentUsd, saveBalances, useAssets } from '@/lib/assets'
-import { useLatestRates } from '@/lib/fx'
+import { archivedOn, buildTrend, valueOn } from '@/lib/assetTrend'
+import { saveBalances, useAssets } from '@/lib/assets'
+import { useRateOn } from '@/lib/fx'
 import { ASSET_TYPES } from '@/lib/icons'
 import { usePrefs } from '@/lib/prefs'
 
 export default function AssetDetail({ params }: { params: { id: string } }) {
   const lk = useLookup()
   const data = useAssets()
-  const rates = useLatestRates()
-  const money = useMoney()
+  const rateOn = useRateOn()
   const prefs = usePrefs()
+  const currency = prefs.displayCurrency
   const go = useGo()
   const today = useToday()
   const [open, setOpen] = useState(false)
@@ -50,6 +50,9 @@ export default function AssetDetail({ params }: { params: { id: string } }) {
   const owner = lk.member(account.ownerId)
   const history = data.history.get(account.id) ?? []
   const latest = history.at(-1)
+  const converted = latest && account.currency !== currency
+    ? valueOn({ currency, rateOn }, account, latest, latest.balance, points.at(-1)?.date ?? today)
+    : null
   const digits = CURRENCIES[account.currency].digits
   const amount = evalExpr(expr, digits)
 
@@ -109,7 +112,7 @@ export default function AssetDetail({ params }: { params: { id: string } }) {
         <div className="num mt-1 text-[30px] leading-tight">{latest ? formatMoney(latest.balance, account.currency) : '还没记余额'}</div>
         {latest && (
           <div className="text-[12px] text-ink/70">
-            {account.currency !== money.currency && `≈ ${money.fmt(currentUsd(latest.balance, account.currency, rates))} · `}
+            {converted !== null && `≈ ${formatMoney(converted, currency)} · `}
             {relativeDays(latest.date, today)}更新
           </div>
         )}

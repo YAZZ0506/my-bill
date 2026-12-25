@@ -7,7 +7,7 @@ import { DisplayCurrencyToggle, Empty, cx, useBack, useMoney } from '@/component
 import { useAllExpenses, useLookup, usePhotoCounts, useToday } from '@/db/hooks'
 import { usePrefs } from '@/lib/prefs'
 import { buildIndex, commonNotes, parseQuery, search, splitMarks } from '@/lib/search'
-import { groupList, sumUsd } from '@/lib/stats'
+import { displayExpenses, groupList, sumExpenses } from '@/lib/stats'
 
 /** 先列这么多笔，更早的点一下再列 */
 const PAGE = 50
@@ -16,7 +16,7 @@ const PAGE = 50
 export default function Search() {
   const lk = useLookup()
   const prefs = usePrefs()
-  const money = useMoney()
+  const { currency, rate, fmt } = useMoney()
   const today = useToday()
   const back = useBack('/')
   const all = useAllExpenses()
@@ -30,7 +30,10 @@ export default function Search() {
   const index = useMemo(() => all && lk && buildIndex(all, lk), [all, lk])
   const terms = useMemo(() => parseQuery(query, today, prefs.weekStart), [query, today, prefs.weekStart])
   const found = useMemo(() => (index && terms.length ? search(index, terms) : []), [index, terms])
-  const list = useMemo(() => found.filter((e) => !spender || e.spenderId === spender), [found, spender])
+  const list = useMemo(
+    () => displayExpenses(found.filter((e) => !spender || e.spenderId === spender), currency, rate),
+    [found, spender, currency, rate],
+  )
   const notes = useMemo(() => (index ? commonNotes(index, addDays(today, -365)) : []), [index, today])
   const page = list.slice(0, shown)
   const photoCounts = usePhotoCounts(page.map((e) => e.id))
@@ -157,7 +160,7 @@ export default function Search() {
                   ))}
                 </div>
                 <div className="shrink-0 text-right">
-                  <div className="num text-[17px] leading-tight">{money.fmt(sumUsd(list))}</div>
+                  <div className="num text-[17px] leading-tight">{fmt(sumExpenses(list))}</div>
                   <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[12px] text-mute">
                     {list.length} 笔
                     <DisplayCurrencyToggle />
@@ -180,11 +183,11 @@ export default function Search() {
                     <span>
                       {monthLabel(month, today)} · {whole.length} 笔
                     </span>
-                    <span className="num !font-medium">{money.fmt(sumUsd(whole))}</span>
+                    <span className="num !font-medium">{fmt(sumExpenses(whole))}</span>
                   </div>
                   <div className="card overflow-hidden">
                     {rows.map((e) => (
-                      <ExpenseRow key={e.id} e={e} lk={lk} photos={photoCounts.get(e.id)} showDate mark={mark} />
+                      <ExpenseRow key={e.id} e={e} lk={lk} currency={currency} photos={photoCounts.get(e.id)} showDate mark={mark} />
                     ))}
                   </div>
                 </section>

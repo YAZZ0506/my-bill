@@ -5,11 +5,11 @@ import dayjs from 'dayjs'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Sparkline, SplitBar, TrendChart } from '@/components/charts'
 import { Mascot } from '@/components/Mascot'
-import { DisplayCurrencyToggle, Empty, PairFace, SHARED_COLORS, Segmented, ToneText, cx, memberColors, signedMoney, toneOf, useGo, useMoney } from '@/components/ui'
+import { DisplayCurrencyToggle, Empty, PairFace, SHARED_COLORS, Segmented, ToneText, cx, memberColors, signedMoney, toneOf, useGo } from '@/components/ui'
 import { type Lookup, useLookup, useToday } from '@/db/hooks'
 import { type AssetData, type DayLog, type TrendInput, accountOn, archivedOn, buildTrend, dayLogs, totalOn, trendChange } from '@/lib/assetTrend'
-import { ALL, SHARED, accountsOf, currentUsd, ensureAssetRates, useAssets } from '@/lib/assets'
-import { useLatestRates, useRateOn } from '@/lib/fx'
+import { ALL, SHARED, accountsOf, ensureAssetRates, useAssets } from '@/lib/assets'
+import { useRateOn } from '@/lib/fx'
 import { ASSET_TYPES, ASSET_TYPE_ORDER } from '@/lib/icons'
 import { usePrefs } from '@/lib/prefs'
 
@@ -69,16 +69,14 @@ export default function Assets() {
           </div>
         </section>
       )}
-      {active.length > 0 && <p className="mt-3 px-2 text-center text-[11px] text-mute">余额都是你们手动更新的；外币按当天的参考汇率折算</p>}
+      {active.length > 0 && <p className="mt-3 px-2 text-center text-[11px] text-mute">余额由你们手动更新；不同币种按当天的参考汇率折算</p>}
     </div>
   )
 }
 
 function Overview({ lk, data }: { lk: Lookup; data: AssetData }) {
   const go = useGo()
-  const money = useMoney()
   const prefs = usePrefs()
-  const rates = useLatestRates()
   const rateOn = useRateOn()
   const today = useToday()
   const [range, setRange] = useState<Range>('6m')
@@ -87,7 +85,7 @@ function Overview({ lk, data }: { lk: Lookup; data: AssetData }) {
 
   const r = RANGES.find((x) => x.value === range)!
   const from = r.months === null ? null : dayjs(today).subtract(r.months, 'month').format('YYYY-MM-DD')
-  const currency = money.currency
+  const currency = prefs.displayCurrency
 
   const people = useMemo(
     () =>
@@ -116,8 +114,8 @@ function Overview({ lk, data }: { lk: Lookup; data: AssetData }) {
   }).length
   const now = points.at(-1)?.date ?? today
   const byType = ASSET_TYPE_ORDER.map((type) => {
-    const accounts = active.filter((a) => a.type === type)
-    return { type, accounts, value: accounts.reduce((s, a) => s + accountOn(input, a, now), 0) }
+    const accounts = active.filter((a) => a.type === type).map((a) => ({ account: a, amount: accountOn(input, a, now) }))
+    return { type, accounts, value: accounts.reduce((s, a) => s + a.amount, 0) }
   }).filter((g) => g.accounts.length)
   const me = lk.member(prefs.me)
   const faceOf = scope === ALL ? me : lk.member(scope)
@@ -168,7 +166,7 @@ function Overview({ lk, data }: { lk: Lookup; data: AssetData }) {
                   {p.face}
                   <span className="truncate">{p.name}</span>
                 </span>
-                <span className="num mt-0.5 block text-[15px]">{formatMoney(p.points.at(-1)?.value ?? 0, currency, { whole: true })}</span>
+                <span className="num mt-0.5 block text-[15px]">{formatMoney(p.points.at(-1)?.value ?? 0, currency, { trimZeros: true })}</span>
                 <span className="block text-[11px]">
                   {p.change ? <ToneText tone={toneOf(p.change.delta)}>{p.change.delta ? signedMoney(p.change.delta, currency, { whole: true }) : '没有变化'}</ToneText> : <span className="text-mute">刚开始记</span>}
                 </span>
@@ -194,7 +192,7 @@ function Overview({ lk, data }: { lk: Lookup; data: AssetData }) {
             <div key={g.type} className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full border border-ink" style={{ background: ASSET_TYPES[g.type].color }} />
               <span className="flex-1">{ASSET_TYPES[g.type].name}</span>
-              <span className="num !font-medium">{formatMoney(g.value, currency, { whole: true })}</span>
+              <span className="num !font-medium">{formatMoney(g.value, currency, { trimZeros: true })}</span>
             </div>
           ))}
         </div>
@@ -206,7 +204,7 @@ function Overview({ lk, data }: { lk: Lookup; data: AssetData }) {
           <section key={g.type}>
             <div className="section-title">{T.name}</div>
             <div className="card overflow-hidden">
-              {g.accounts.map((a) => {
+              {g.accounts.map(({ account: a, amount }) => {
                 const s = latest(a.id)
                 const before = data.history.get(a.id)?.findLast((x) => x.date < (s?.date ?? ''))
                 const delta = s && before ? s.balance - before.balance : 0
@@ -231,7 +229,7 @@ function Overview({ lk, data }: { lk: Lookup; data: AssetData }) {
                     {scope === ALL && (owner ? <Mascot avatar={owner.avatar} size={22} title={`${owner.name}的`} className="shrink-0" /> : <PairFace members={lk.members} size={18} />)}
                     <div className="min-w-[78px] text-right">
                       <div className="num text-[15px]">{s ? formatMoney(s.balance, a.currency) : '—'}</div>
-                      {s && a.currency !== currency && <div className="num text-[11px] !font-normal text-mute">≈ {money.fmt(currentUsd(s.balance, a.currency, rates))}</div>}
+                      {s && a.currency !== currency && <div className="num text-[11px] !font-normal text-mute">≈ {formatMoney(amount, currency)}</div>}
                     </div>
                     <IconChevronRight size={16} className="shrink-0 text-faint" />
                   </button>

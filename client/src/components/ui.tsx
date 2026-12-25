@@ -3,7 +3,7 @@ import type { Category, CurrencyCode, Member, PaymentMethod } from '@shared/type
 import { IconArrowsExchange, IconChevronLeft } from '@tabler/icons-react'
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
 import { useLocation } from 'wouter'
-import { usdToDisplay, useLatestRates } from '@/lib/fx'
+import { rateOf, useLatestRates } from '@/lib/fx'
 import { categoryIcon, methodIcon } from '@/lib/icons'
 import { setPref, usePrefs } from '@/lib/prefs'
 import { AVATARS, Mascot } from './Mascot'
@@ -142,13 +142,15 @@ export function signedMoney(minor: number, currency: CurrencyCode, opts?: Format
 
 export const toneOf = (delta: number): 'good' | 'bad' | 'mute' => (delta > 0 ? 'good' : delta < 0 ? 'bad' : 'mute')
 
-/** 按「显示币种」格式化美分金额 */
+/** 金额已是显示币种的最小单位，只格式化，不再换算。 */
 export function useMoney() {
   const { displayCurrency } = usePrefs()
   const rates = useLatestRates()
   return {
     currency: displayCurrency,
-    fmt: (usdCents: number, opts?: FormatOptions) => formatMoney(usdToDisplay(usdCents, displayCurrency, rates), displayCurrency, opts),
+    rates,
+    rate: rateOf(rates, displayCurrency),
+    fmt: (amount: number, opts?: FormatOptions) => formatMoney(amount, displayCurrency, opts),
   }
 }
 

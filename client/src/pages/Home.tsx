@@ -7,12 +7,12 @@ import { Mascot } from '@/components/Mascot'
 import { DisplayCurrencyToggle, Empty, MethodBadge, ToneText, cx, memberColors, useGo, useMoney } from '@/components/ui'
 import { isCreditCard, useExpenses, useLookup, usePhotoCounts, useToday } from '@/db/hooks'
 import { usePrefs } from '@/lib/prefs'
-import { byNewest, changePct, changeText, groupList, sumUsd } from '@/lib/stats'
+import { byNewest, changePct, changeText, displayExpenses, groupList, groupSum, sumExpenses } from '@/lib/stats'
 
 export default function Home() {
   const lk = useLookup()
   const prefs = usePrefs()
-  const money = useMoney()
+  const { currency, rate, fmt } = useMoney()
   const go = useGo()
   const today = useToday()
   const thisMonth = today.slice(0, 7)
@@ -29,20 +29,24 @@ export default function Home() {
 
   const expenses = useExpenses(start, end)
   const prevExpenses = useExpenses(prevStart, prevEnd)
+  const current = useMemo(() => displayExpenses(expenses ?? [], currency, rate), [expenses, currency, rate])
+  const previousTotal = useMemo(() => sumExpenses(displayExpenses(prevExpenses ?? [], currency, rate)), [prevExpenses, currency, rate])
   const shown = useMemo(
     () =>
-      (expenses ?? [])
+      current
         .filter((e) => !filter || (filter.kind === 'spender' ? e.spenderId === filter.id : e.methodId === filter.id))
         .sort(byNewest),
-    [expenses, filter],
+    [current, filter],
   )
   const photoCounts = usePhotoCounts(shown.map((e) => e.id))
 
   if (!lk) return null
   const me = lk.member(prefs.me)
   const other = lk.members.find((x) => x.id !== prefs.me)
-  const total = sumUsd(expenses ?? [])
-  const change = changeText(changePct(total, sumUsd(prevExpenses ?? [])), isThisMonth ? '上月同期' : '上月')
+  const total = sumExpenses(current)
+  const change = changeText(changePct(total, previousTotal), isThisMonth ? '上月同期' : '上月')
+  const bySpender = groupSum(current, (e) => e.spenderId)
+  const byMethod = groupSum(current, (e) => e.methodId)
   const days = groupList(shown, (e) => e.date)
   const cards = lk.methods.filter((pm) => isCreditCard(pm) && !pm.hidden)
   // 最多一屏放三张；更多信用卡时左右滑，第四张露出一点边
@@ -89,7 +93,7 @@ export default function Home() {
           {isThisMonth ? '本月' : `${m.month() + 1}月`}一共花了
           <DisplayCurrencyToggle />
         </div>
-        <div className="num mt-0.5 text-[30px] leading-tight">{money.fmt(total)}</div>
+        <div className="num mt-0.5 text-[30px] leading-tight">{fmt(total)}</div>
         <div className="text-[12px]">
           <ToneText tone={change.tone}>{change.text}</ToneText>
         </div>
@@ -103,7 +107,7 @@ export default function Home() {
         {lk.members.map((mb) => {
           const c = memberColors(mb)
           const active = filter?.kind === 'spender' && filter.id === mb.id
-          const sum = sumUsd((expenses ?? []).filter((e) => e.spenderId === mb.id))
+          const sum = bySpender.get(mb.id) ?? 0
           return (
             <button
               type="button"
@@ -116,13 +120,13 @@ export default function Home() {
                 <Mascot avatar={mb.avatar} size={22} />
                 <span className="truncate">{mb.name}花的</span>
               </div>
-              <div className="num mt-0.5 text-[15px]">{money.fmt(sum, { trimZeros: true })}</div>
+              <div className="num mt-0.5 text-[15px]">{fmt(sum, { trimZeros: true })}</div>
             </button>
           )
         })}
         {cards.map((pm) => {
           const active = filter?.kind === 'method' && filter.id === pm.id
-          const sum = sumUsd((expenses ?? []).filter((e) => e.methodId === pm.id))
+          const sum = byMethod.get(pm.id) ?? 0
           const left = diffDays(billingCycle(pm.statementDay ?? 1, today).end, today)
           return (
             <button
@@ -136,7 +140,7 @@ export default function Home() {
                 <MethodBadge method={pm} size={18} />
                 <span className="truncate">{pm.name}</span>
               </div>
-              <div className="num mt-0.5 text-[15px]">{money.fmt(sum, { trimZeros: true })}</div>
+              <div className="num mt-0.5 text-[15px]">{fmt(sum, { trimZeros: true })}</div>
               <div className="text-[11px] text-mute">{left === 0 ? '今天出账' : left === 1 ? '明天出账' : `${left} 天后出账`}</div>
             </button>
           )
@@ -153,11 +157,11 @@ export default function Home() {
         <section key={date} className="mb-3">
           <div className="mx-1 mb-1.5 flex justify-between text-[12px] text-mute">
             <span>{dayHeader(date, today)}</span>
-            <span className="num !font-medium">{money.fmt(sumUsd(list))}</span>
+            <span className="num !font-medium">{fmt(sumExpenses(list))}</span>
           </div>
           <div className="card overflow-hidden">
             {list.map((e) => (
-              <ExpenseRow key={e.id} e={e} lk={lk} photos={photoCounts.get(e.id)} />
+              <ExpenseRow key={e.id} e={e} lk={lk} currency={currency} photos={photoCounts.get(e.id)} />
             ))}
           </div>
         </section>

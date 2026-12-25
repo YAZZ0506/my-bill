@@ -34,9 +34,10 @@ import {
 } from '@/components/ui'
 import { type Lookup, isCreditCard, useExpenses, useLookup, useToday } from '@/db/hooks'
 import { usePrefs } from '@/lib/prefs'
-import { byNewest, changePct, changeText, groupList, groupSum, sumUsd } from '@/lib/stats'
+import { type DisplayExpense, byNewest, changePct, changeText, displayExpenses, groupList, groupSum, sumExpenses } from '@/lib/stats'
 
 type Tab = PeriodKind | 'card'
+type MoneyFormatter = ReturnType<typeof useMoney>['fmt']
 
 export default function Stats() {
   const lk = useLookup()
@@ -66,7 +67,7 @@ const NO_METHOD = '__none__'
 
 function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
   const prefs = usePrefs()
-  const money = useMoney()
+  const { currency, rate, fmt } = useMoney()
   const today = useToday()
   /** 在看哪一期；null 就是本期，过了这一期自动换到新的 */
   const [pickedAnchor, setPickedAnchor] = useState<string | null>(null)
@@ -84,11 +85,11 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
   const all = useExpenses(range.start, range.end)
   const prevAll = useExpenses(prevRange.start, prevRange.end)
   const match = (e: Expense) => (!spender || e.spenderId === spender) && (!method || (e.methodId ?? NO_METHOD) === method)
-  const list = useMemo(() => (all ?? []).filter(match), [all, spender, method])
-  const prevList = useMemo(() => (prevAll ?? []).filter(match), [prevAll, spender, method])
+  const list = useMemo(() => displayExpenses((all ?? []).filter(match), currency, rate), [all, spender, method, currency, rate])
+  const prevList = useMemo(() => displayExpenses((prevAll ?? []).filter(match), currency, rate), [prevAll, spender, method, currency, rate])
 
-  const total = sumUsd(list)
-  const change = changeText(changePct(total, sumUsd(prevList)), isCurrent ? `${UNIT[kind]}同期` : UNIT[kind])
+  const total = sumExpenses(list)
+  const change = changeText(changePct(total, sumExpenses(prevList)), isCurrent ? `${UNIT[kind]}同期` : UNIT[kind])
   const me = lk.member(prefs.me)
 
   const byCat = [...groupSum(list, (e) => e.categoryId).entries()].sort((a, b) => b[1] - a[1])
@@ -119,7 +120,7 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
 
       <div className="mb-3 text-center">
         <div className="flex items-center justify-center gap-2">
-          <span className="num text-[30px] leading-tight">{money.fmt(total)}</span>
+          <span className="num text-[30px] leading-tight">{fmt(total)}</span>
           <DisplayCurrencyToggle />
         </div>
         <div className="text-[12px]">
@@ -150,8 +151,8 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
         <Empty avatar={me?.avatar ?? 'cat-orange'} title="这段时间没有账">换个时间看看</Empty>
       ) : (
         <div className="space-y-3">
-          {!spender && <WhoSpent lk={lk} list={list} total={total} />}
-          {!method && <HowPaid lk={lk} list={list} total={total} onPick={setMethod} />}
+          {!spender && <WhoSpent lk={lk} list={list} total={total} fmt={fmt} />}
+          {!method && <HowPaid lk={lk} list={list} total={total} fmt={fmt} onPick={setMethod} />}
 
           <div className="card p-3">
             <div className="flex items-center gap-3">
@@ -163,7 +164,7 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
                   <div key={id} className="flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-ink" style={{ background: lk.category(id)?.color }} />
                     <span className="flex-1 truncate">{lk.category(id)?.name ?? '未分类'}</span>
-                    <span className="num !font-medium">{Math.round((v / total) * 100)}%</span>
+                    <span className="num !font-medium">{total ? Math.round((v / total) * 100) : 0}%</span>
                   </div>
                 ))}
               </div>
@@ -180,13 +181,13 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
                         {lk.category(id)?.name ?? '未分类'}
                         <span className="ml-1 text-[12px] text-mute">{items.length} 笔</span>
                       </span>
-                      <span className="num text-[14px]">{money.fmt(v)}</span>
+                      <span className="num text-[14px]">{fmt(v)}</span>
                       <IconChevronRight size={16} className={cx('text-mute transition-transform', open && 'rotate-90')} />
                     </button>
                     {open && (
                       <div className="card mb-2 overflow-hidden">
                         {[...items].sort(byNewest).map((e) => (
-                          <ExpenseRow key={e.id} e={e} lk={lk} showDate />
+                          <ExpenseRow key={e.id} e={e} lk={lk} currency={currency} showDate />
                         ))}
                       </div>
                     )}
@@ -198,7 +199,7 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
 
           <div className="card px-3 pt-3 pb-2">
             <div className="mb-1 text-[13px] text-mute">{kind === 'year' ? '每月' : '每天'}花了多少</div>
-            <StackedBars columns={columns} height={kind === 'month' ? 130 : 120} maxLabel={(max) => money.fmt(max, { trimZeros: true })} />
+            <StackedBars columns={columns} height={kind === 'month' ? 130 : 120} maxLabel={(max) => fmt(max, { trimZeros: true })} />
             <div className="mt-1 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[11px] text-mute">
               {lk.members
                 .filter((mb) => !spender || mb.id === spender)
@@ -217,8 +218,8 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
 }
 
 /** 柱状图：每一根按「谁花的」叠起来 */
-function buildColumns(kind: PeriodKind, range: DateRange, list: Expense[], lk: Lookup, today: string): BarColumn[] {
-  const toSegments = (items: Expense[]) => {
+function buildColumns(kind: PeriodKind, range: DateRange, list: DisplayExpense[], lk: Lookup, today: string): BarColumn[] {
+  const toSegments = (items: DisplayExpense[]) => {
     const sums = groupSum(items, (e) => e.spenderId)
     return lk.members.map((mb) => ({ key: mb.id, value: sums.get(mb.id) ?? 0, color: memberColors(mb).color }))
   }
@@ -243,8 +244,7 @@ function buildColumns(kind: PeriodKind, range: DateRange, list: Expense[], lk: L
 }
 
 /** 两个人各花了多少；刷别人卡的部分单独标出来 */
-function WhoSpent({ lk, list, total }: { lk: Lookup; list: Expense[]; total: number }) {
-  const money = useMoney()
+function WhoSpent({ lk, list, total, fmt }: { lk: Lookup; list: DisplayExpense[]; total: number; fmt: MoneyFormatter }) {
   const bySpender = groupSum(list, (e) => e.spenderId)
   return (
     <div className="card p-3">
@@ -253,16 +253,16 @@ function WhoSpent({ lk, list, total }: { lk: Lookup; list: Expense[]; total: num
       <div className="mt-2">
         {lk.members.map((mb) => {
           const v = bySpender.get(mb.id) ?? 0
-          const others = sumUsd(list.filter((e) => e.spenderId === mb.id && cardFor(mb.id, lk.method(e.methodId))))
+          const others = sumExpenses(list.filter((e) => e.spenderId === mb.id && cardFor(mb.id, lk.method(e.methodId))))
           return (
             <div key={mb.id} className="flex items-center gap-2 py-1">
               <Mascot avatar={mb.avatar} size={26} />
               <span className="min-w-0 flex-1 text-[13px] leading-tight">
                 {mb.name}
-                {others > 0 && <span className="block text-[11px] text-mute">含刷别人的卡 {money.fmt(others)}</span>}
+                {others > 0 && <span className="block text-[11px] text-mute">含刷别人的卡 {fmt(others)}</span>}
               </span>
               <span className="text-[12px] text-mute">{total ? Math.round((v / total) * 100) : 0}%</span>
-              <span className="num w-24 text-right text-[14px]">{money.fmt(v)}</span>
+              <span className="num w-24 text-right text-[14px]">{fmt(v)}</span>
             </div>
           )
         })}
@@ -272,8 +272,7 @@ function WhoSpent({ lk, list, total }: { lk: Lookup; list: Expense[]; total: num
 }
 
 /** 按支付方式分：点一行就只看这种支付方式 */
-function HowPaid({ lk, list, total, onPick }: { lk: Lookup; list: Expense[]; total: number; onPick: (id: string) => void }) {
-  const money = useMoney()
+function HowPaid({ lk, list, total, fmt, onPick }: { lk: Lookup; list: DisplayExpense[]; total: number; fmt: MoneyFormatter; onPick: (id: string) => void }) {
   const byMethod = [...groupSum(list, (e) => e.methodId ?? NO_METHOD).entries()].sort((a, b) => b[1] - a[1])
   return (
     <div className="card p-3">
@@ -287,7 +286,7 @@ function HowPaid({ lk, list, total, onPick }: { lk: Lookup; list: Expense[]; tot
               <MethodBadge method={pm} size={22} />
               <span className="flex-1 truncate text-[13px]">{pm?.name ?? '未选支付方式'}</span>
               <span className="text-[12px] text-mute">{total ? Math.round((v / total) * 100) : 0}%</span>
-              <span className="num w-24 text-right text-[14px]">{money.fmt(v)}</span>
+              <span className="num w-24 text-right text-[14px]">{fmt(v)}</span>
             </button>
           )
         })}
@@ -299,7 +298,7 @@ function HowPaid({ lk, list, total, onPick }: { lk: Lookup; list: Expense[]; tot
 const CYCLES_SHOWN = 6
 
 function CardStats({ lk }: { lk: Lookup }) {
-  const money = useMoney()
+  const { currency, rate, fmt } = useMoney()
   const go = useGo()
   const today = useToday()
   const cards = lk.methods.filter((pm) => isCreditCard(pm))
@@ -313,7 +312,7 @@ function CardStats({ lk }: { lk: Lookup }) {
   const oldest = shiftCycle(sd, current, -CYCLES_SHOWN)
   const yearStart = `${today.slice(0, 4)}-01-01`
   const loaded = useExpenses(oldest.start < yearStart ? oldest.start : yearStart, current.end)
-  const mine = useMemo(() => (loaded ?? []).filter((e) => e.methodId === card?.id), [loaded, card?.id])
+  const mine = useMemo(() => displayExpenses((loaded ?? []).filter((e) => e.methodId === card?.id), currency, rate), [loaded, card?.id, currency, rate])
 
   if (!card) {
     return (
@@ -329,15 +328,17 @@ function CardStats({ lk }: { lk: Lookup }) {
   const cycles = Array.from({ length: CYCLES_SHOWN }, (_, i) => shiftCycle(sd, current, -i))
   const inCycle = (c: DateRange) => mine.filter((e) => e.date >= c.start && e.date <= c.end)
   const selected = cycles[offset]
-  const list = inCycle(selected)
-  const total = sumUsd(list)
+  const cycleLists = cycles.map(inCycle)
+  const cycleTotals = cycleLists.map(sumExpenses)
+  const list = cycleLists[offset]
+  const total = cycleTotals[offset]
   const prevCycle = shiftCycle(sd, selected, -1)
   const prevCutEnd = addDays(prevCycle.start, diffDays(today, selected.start))
   const prevCut = offset === 0 && prevCutEnd < prevCycle.end ? { start: prevCycle.start, end: prevCutEnd } : prevCycle
   const change =
     list.length === 0
       ? { text: '这期还没有刷卡', tone: 'mute' as const }
-      : changeText(changePct(total, sumUsd(inCycle(prevCut))), offset === 0 ? '上期同期' : '上期')
+      : changeText(changePct(total, sumExpenses(inCycle(prevCut))), offset === 0 ? '上期同期' : '上期')
   const left = diffDays(selected.end, today)
   const status = left > 1 ? `${left} 天后出账` : left === 1 ? '明天出账' : left === 0 ? '今天出账' : '已出账'
   const bySpender = groupSum(list, (e) => e.spenderId)
@@ -345,9 +346,8 @@ function CardStats({ lk }: { lk: Lookup }) {
   const headAvatar = lk.member(topSpender)
   const byCat = [...groupSum(list, (e) => e.categoryId).entries()].sort((a, b) => b[1] - a[1])
   const catLists = groupList(list, (e) => e.categoryId)
-  const cycleTotals = cycles.map((c) => sumUsd(inCycle(c)))
   const maxCycle = Math.max(1, ...cycleTotals)
-  const ytd = sumUsd(mine.filter((e) => e.date >= yearStart))
+  const ytd = sumExpenses(mine.filter((e) => e.date >= yearStart))
 
   return (
     <div className="space-y-3">
@@ -383,7 +383,7 @@ function CardStats({ lk }: { lk: Lookup }) {
         </div>
         <div className="mt-1 text-[14px]">这期一共刷了</div>
         <div className="flex items-center justify-center gap-2">
-          <span className="num text-[32px] leading-tight">{money.fmt(total)}</span>
+          <span className="num text-[32px] leading-tight">{fmt(total)}</span>
           <DisplayCurrencyToggle />
         </div>
         <div className="text-[12px]">
@@ -396,7 +396,7 @@ function CardStats({ lk }: { lk: Lookup }) {
                 <Mascot avatar={mb.avatar} size={22} />
                 {mb.name}
                 {mb.id === owner?.id ? '（卡主）' : ''}
-                <span className="num">{money.fmt(bySpender.get(mb.id) ?? 0)}</span>
+                <span className="num">{fmt(bySpender.get(mb.id) ?? 0)}</span>
               </span>
             ))}
           </div>
@@ -409,7 +409,7 @@ function CardStats({ lk }: { lk: Lookup }) {
             <div className="mt-1.5 text-[11px] text-mute">
               {byCat
                 .slice(0, 3)
-                .map(([id, v]) => `${lk.category(id)?.name ?? '未分类'} ${Math.round((v / total) * 100)}%`)
+                .map(([id, v]) => `${lk.category(id)?.name ?? '未分类'} ${total ? Math.round((v / total) * 100) : 0}%`)
                 .join(' · ')}
             </div>
           </>
@@ -429,12 +429,12 @@ function CardStats({ lk }: { lk: Lookup }) {
                     {lk.category(id)?.name ?? '未分类'}
                     <span className="ml-1 text-[12px] text-mute">{catLists.get(id)?.length ?? 0} 笔</span>
                   </span>
-                  <span className="num text-[14px]">{money.fmt(v)}</span>
+                  <span className="num text-[14px]">{fmt(v)}</span>
                 </div>
               ))
             : [...list]
                 .sort((a, b) => (a.date === b.date ? a.createdAt - b.createdAt : a.date < b.date ? -1 : 1))
-                .map((e) => <ExpenseRow key={e.id} e={e} lk={lk} showDate />)}
+                .map((e) => <ExpenseRow key={e.id} e={e} lk={lk} currency={currency} showDate />)}
         </div>
       )}
 
@@ -454,10 +454,10 @@ function CardStats({ lk }: { lk: Lookup }) {
                   {shortRange(c)}
                   <span className="ml-1 text-[12px] text-mute">
                     {i === 0 ? '本期 · ' : ''}
-                    {inCycle(c).length} 笔
+                    {cycleLists[i].length} 笔
                   </span>
                 </span>
-                <span className="num text-[14px]">{money.fmt(cycleTotals[i])}</span>
+                <span className="num text-[14px]">{fmt(cycleTotals[i])}</span>
               </div>
               <div className="mt-1.5 h-1.5 rounded-full border border-ink/30" style={{ width: `${Math.max(2, (cycleTotals[i] / maxCycle) * 100)}%`, background: card.color }} />
             </button>
@@ -467,7 +467,7 @@ function CardStats({ lk }: { lk: Lookup }) {
 
       <div className="card flex items-center justify-between px-4 py-2.5 text-[13px]">
         <span className="text-mute">今年{card.name}一共刷了</span>
-        <span className="num text-[15px]">{money.fmt(ytd)}</span>
+        <span className="num text-[15px]">{fmt(ytd)}</span>
       </div>
     </div>
   )

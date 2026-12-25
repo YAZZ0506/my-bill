@@ -10,7 +10,7 @@ import { showToast } from '@/components/Toast'
 import { CategoryBadge, ChipStrip, Empty, MethodBadge, PageHeader, cx, useMoney } from '@/components/ui'
 import { alive, db, newId, syncFields, touched } from '@/db/db'
 import { type Lookup, useLookup, useToday } from '@/db/hooks'
-import { rateOf, useLatestRates } from '@/lib/fx'
+import { rateOf, usdToDisplay } from '@/lib/fx'
 import { usePrefs } from '@/lib/prefs'
 import { dueInMonth, nextDue, recordDue, startFrom, useSubscriptions } from '@/lib/subscriptions'
 
@@ -18,23 +18,23 @@ import { dueInMonth, nextDue, recordDue, startFrom, useSubscriptions } from '@/l
 export default function Subscriptions() {
   const lk = useLookup()
   const subs = useSubscriptions()
-  const money = useMoney()
-  const rates = useLatestRates()
+  const { currency, rates, fmt } = useMoney()
   const today = useToday()
   const [editing, setEditing] = useState<Subscription | 'new' | null>(null)
   if (!lk || !subs) return null
 
-  const usdOf = (s: Subscription) => toUsdCents(s.amount, s.currency, rateOf(rates, s.currency))
+  const amountOf = (s: Subscription) =>
+    s.currency === currency ? s.amount : usdToDisplay(toUsdCents(s.amount, s.currency, rateOf(rates, s.currency)), currency, rates)
   const active = subs
     .flatMap((s) => {
       const next = nextDue(s, today)
-      return next ? [{ s, next }] : []
+      return next ? [{ s, next, amount: amountOf(s) }] : []
     })
     .sort((a, b) => (a.next === b.next ? b.s.amount - a.s.amount : a.next < b.next ? -1 : 1))
   const stopped = subs.filter((s) => s.stoppedAt)
-  const total = active.reduce((sum, { s }) => sum + usdOf(s), 0)
+  const total = active.reduce((sum, { amount }) => sum + amount, 0)
 
-  const row = (s: Subscription, hint: string) => (
+  const row = (s: Subscription, hint: string, amount: number) => (
     <button type="button" key={s.id} onClick={() => setEditing(s)} className={cx('row-dash flex w-full items-center gap-2.5 px-3 py-2.5 text-left', s.stoppedAt && 'opacity-55')}>
       <CategoryBadge category={lk.category(s.categoryId)} />
       <span className="min-w-0 flex-1">
@@ -48,7 +48,7 @@ export default function Subscriptions() {
       {lk.member(s.spenderId) && <Mascot avatar={lk.member(s.spenderId)!.avatar} size={24} title={`${lk.member(s.spenderId)!.name}花的`} className="shrink-0" />}
       <span className="min-w-[66px] text-right">
         <span className="num block text-[15px]">{formatMoney(s.amount, s.currency)}</span>
-        <span className="block text-[11px] text-mute">{s.currency === money.currency ? hint : `≈ ${money.fmt(usdOf(s))} · ${hint}`}</span>
+        <span className="block text-[11px] text-mute">{s.currency === currency ? hint : `≈ ${fmt(amount)} · ${hint}`}</span>
       </span>
     </button>
   )
@@ -78,18 +78,18 @@ export default function Subscriptions() {
             <>
               <div className="card mb-4 bg-honey-soft! px-4 py-3">
                 <div className="text-[12px] text-mute">每个月固定要扣</div>
-                <div className="num text-[28px] leading-tight">{money.fmt(total)}</div>
+                <div className="num text-[28px] leading-tight">{fmt(total)}</div>
                 <div className="text-[12px] text-mute">
-                  {active.length} 个订阅 · 一年大约 {money.fmt(total * 12, { whole: true })}
+                  {active.length} 个订阅 · 一年大约 {fmt(total * 12, { whole: true })}
                 </div>
               </div>
-              <div className="card overflow-hidden">{active.map(({ s, next }) => row(s, diffDays(next, today) === 1 ? '明天扣' : `${diffDays(next, today)} 天后扣`))}</div>
+              <div className="card overflow-hidden">{active.map(({ s, next, amount }) => row(s, diffDays(next, today) === 1 ? '明天扣' : `${diffDays(next, today)} 天后扣`, amount))}</div>
             </>
           )}
           {stopped.length > 0 && (
             <>
               <div className="section-title mt-4">已经停掉</div>
-              <div className="card overflow-hidden">{stopped.map((s) => row(s, `${dayLabel(s.stoppedAt!, today)}停`))}</div>
+              <div className="card overflow-hidden">{stopped.map((s) => row(s, `${dayLabel(s.stoppedAt!, today)}停`, amountOf(s)))}</div>
             </>
           )}
           <p className="mt-2 px-1 text-[12px] leading-relaxed text-mute">到了扣款日会自动记一笔，几天没打开也会补上。哪个月金额不一样，直接改那个月的那笔账就行，不影响以后。</p>
