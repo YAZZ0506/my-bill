@@ -44,7 +44,8 @@ export function SwipeRow({ children, onOpen, onDelete }: { children: ReactNode; 
           onDelete()
         }}
         className="absolute inset-y-0 right-0 flex items-center justify-center gap-1 bg-bad text-[13px] text-white"
-        style={{ width: ACTION_W }}
+        // 没滑开时藏起来，不然红底会从行与行的缝里透出一条细线；收回的动画走完再藏
+        style={{ width: ACTION_W, visibility: x === 0 ? 'hidden' : 'visible', transition: x === 0 ? 'visibility 0s .2s' : 'none' }}
         tabIndex={x === 0 ? -1 : 0}
       >
         <IconTrash size={16} />
@@ -53,7 +54,7 @@ export function SwipeRow({ children, onOpen, onDelete }: { children: ReactNode; 
       <div
         role="button"
         tabIndex={0}
-        className="relative bg-white"
+        className="relative bg-white select-none"
         style={{ transform: `translateX(${x}px)`, transition: dragging ? 'none' : 'transform .2s ease', touchAction: 'pan-y' }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

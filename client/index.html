@@ -15,9 +15,25 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>喵汪账本</title>
+    <style>
+      /* 加载画面写在页面里：代码和数据还没读好时就能显示，不会先白屏。
+         通常一眨眼就进去了，所以晚一点点才出现，免得每次都闪一下 */
+      body { margin: 0; background: #fff8ee; }
+      .splash { display: flex; min-height: 100vh; min-height: 100dvh; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #8a7a70; font: 14px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; opacity: 0; animation: splash-in 0.25s 0.35s ease forwards; }
+      .splash svg { width: 56px; height: 56px; }
+      @keyframes splash-in { to { opacity: 1; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="splash">
+        <div>
+          <svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#4A3B33" stroke-linecap="round" stroke-linejoin="round" fill="none"><g stroke-width="2.4"><path d="M14 31 L17 11 L29 21 Z" fill="#F4B183" /><path d="M50 31 L47 11 L35 21 Z" fill="#F4B183" /><ellipse cx="32" cy="38" rx="21" ry="17" fill="#fff" /></g><path d="M20.5 37 Q23.5 33.5 26.5 37 M37.5 37 Q40.5 33.5 43.5 37" stroke-width="2.2" /><path d="M28.5 44.5 Q30.3 46.5 32 44.2 Q33.7 46.5 35.5 44.5" stroke-width="1.8" /><path d="M5 39 L16 40.5 M5 44 L16 43 M59 39 L48 40.5 M59 44 L48 43" stroke-width="1.4" /></g><path d="M30.4 40.5 L33.6 40.5 L32 42.6 Z" fill="#F08A80" /></svg>
+          <svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#4A3B33" stroke-linecap="round" stroke-linejoin="round" fill="none"><g stroke-width="2.4"><path d="M13 32 L15 13 Q16.5 9.5 20 12 L29 21 Z" fill="#F2B66D" /><path d="M51 32 L49 13 Q47.5 9.5 44 12 L35 21 Z" fill="#F2B66D" /><ellipse cx="32" cy="38" rx="21" ry="17" fill="#FCE3C0" /></g><path d="M28.5 45 Q30.3 47.2 32 45 Q33.7 47.2 35.5 45" stroke-width="1.8" /></g><g fill="#4A3B33"><circle cx="24" cy="36" r="2.3" /><circle cx="40" cy="36" r="2.3" /><ellipse cx="32" cy="41.5" rx="2.8" ry="2" /></g></svg>
+        </div>
+        正在打开账本…
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

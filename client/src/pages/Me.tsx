@@ -13,16 +13,19 @@ import { useLookup } from '@/db/hooks'
 import { backupNow, lastBackup } from '@/lib/api'
 import { exportCsv } from '@/lib/csv'
 import { setPref, usePrefs } from '@/lib/prefs'
+import { useSubscriptions } from '@/lib/subscriptions'
 import { type SyncState, syncNow, useSyncState } from '@/lib/sync'
 
 export default function Me() {
   const lk = useLookup()
   const prefs = usePrefs()
   const go = useGo()
-  const demo = useLiveQuery(hasDemo, [])
+  // 连上过 Mac 之后演示数据早就清掉了，不用再把所有账翻一遍去找
+  const demo = useLiveQuery(() => (prefs.syncServerId ? false : hasDemo()), [prefs.syncServerId])
   const [editing, setEditing] = useState<Member | null>(null)
   const [switching, setSwitching] = useState(false)
   const sync = useSyncState()
+  const subscriptions = useSubscriptions()?.filter((s) => !s.stoppedAt).length ?? 0
   const online = sync.phase === 'idle' || sync.phase === 'syncing'
   const [backupAt, setBackupAt] = useState<number | null>(null)
   useEffect(() => {
@@ -55,6 +58,7 @@ export default function Me() {
       </Group>
 
       <Group title="记账">
+        <Row label="每月订阅" value={subscriptions ? `${subscriptions} 个，自动记` : '到日子自动记'} onClick={() => go('/me/subscriptions')} />
         <Row label="支付方式" value={`${lk.methods.filter((m) => !m.hidden).length} 种`} onClick={() => go('/me/methods')} />
         <Row label="分类" value={`${lk.categories.filter((c) => !c.hidden).length} 个`} onClick={() => go('/me/categories')} />
         <Row label="币种与汇率" value={`默认 ${prefs.defaultCurrency}`} onClick={() => go('/me/currency')} />
@@ -113,7 +117,7 @@ export default function Me() {
         <br />
         出门在外照样能记，回家后会自动补上。
         <br />
-        喵汪账本 v0.2
+        喵汪账本 v0.3
       </p>
 
       <Sheet open={switching} onClose={() => setSwitching(false)} title="这部手机是谁的">
@@ -136,12 +140,12 @@ export default function Me() {
         </div>
       </Sheet>
 
-      {editing && <MemberSheet member={editing} onClose={() => setEditing(null)} />}
+      {editing && <MemberSheet member={editing} others={lk.members.filter((m) => m.id !== editing.id)} onClose={() => setEditing(null)} />}
     </div>
   )
 }
 
-function MemberSheet({ member, onClose }: { member: Member; onClose: () => void }) {
+function MemberSheet({ member, others, onClose }: { member: Member; others: Member[]; onClose: () => void }) {
   const [name, setName] = useState(member.name)
   const [avatar, setAvatar] = useState<AvatarId>(member.avatar)
   const save = async () => {
@@ -160,18 +164,23 @@ function MemberSheet({ member, onClose }: { member: Member; onClose: () => void 
       </div>
       <input className="field mb-3 text-center" value={name} maxLength={8} onChange={(e) => setName(e.target.value)} placeholder="昵称" />
       <div className="grid grid-cols-3 gap-2">
-        {AVATAR_IDS.map((id) => (
-          <button
-            type="button"
-            key={id}
-            onClick={() => setAvatar(id)}
-            className={cx('card press flex flex-col items-center py-2 text-[12px]', avatar === id && 'outline-2 outline-offset-2 outline-ink')}
-            style={{ background: AVATARS[id].tint }}
-          >
-            <Mascot avatar={id} size={44} />
-            {AVATARS[id].label}
-          </button>
-        ))}
+        {AVATAR_IDS.map((id) => {
+          // 图表里靠形象的颜色区分两个人，选成一样的就分不清了
+          const taken = others.find((m) => m.avatar === id)
+          return (
+            <button
+              type="button"
+              key={id}
+              disabled={!!taken}
+              onClick={() => setAvatar(id)}
+              className={cx('card press flex flex-col items-center py-2 text-[12px] disabled:opacity-45', avatar === id && 'outline-2 outline-offset-2 outline-ink')}
+              style={{ background: AVATARS[id].tint }}
+            >
+              <Mascot avatar={id} size={44} />
+              {taken ? `${taken.name}在用` : AVATARS[id].label}
+            </button>
+          )
+        })}
       </div>
       <button type="button" onClick={save} className="press mt-4 w-full rounded-2xl border-[1.5px] border-ink bg-honey py-3 text-[16px] font-semibold">
         保存

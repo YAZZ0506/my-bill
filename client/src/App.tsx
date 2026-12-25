@@ -1,127 +1,120 @@
-import { useEffect, useState } from 'react'
+import { Activity, type ComponentType, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { Redirect, Route, Switch, useLocation } from 'wouter'
-import { Mascot } from './components/Mascot'
 import { TAB_PATHS, TabBar } from './components/TabBar'
-import { Overlays, showToast } from './components/Toast'
-import { ensureSeed } from './db/seed'
-import { refreshLatestRates, resolvePendingExpenses } from './lib/fx'
-import { getPrefs, usePrefs } from './lib/prefs'
-import { checkServer, startSync, useSyncState } from './lib/sync'
+import { Overlays, pinToast } from './components/Toast'
+import { usePrefs } from './lib/prefs'
+import { useLocked } from './lib/sync'
 import AssetDetail from './pages/AssetDetail'
 import AssetEdit from './pages/AssetEdit'
-import Devices from './pages/Devices'
+import AssetHistory from './pages/AssetHistory'
 import Assets from './pages/Assets'
+import AssetUpdate from './pages/AssetUpdate'
+import Devices from './pages/Devices'
 import ExpenseEditor from './pages/ExpenseEditor'
 import Home from './pages/Home'
 import Me from './pages/Me'
 import { CategoriesPage, CurrencyPage, MethodsPage } from './pages/Settings'
 import Stats from './pages/Stats'
+import Subscriptions from './pages/Subscriptions'
 import Unlock from './pages/Unlock'
 import WhoAmI from './pages/WhoAmI'
 
-/** 汇率一天刷新一次就够；顺便把离线时记的账换成正式汇率 */
-async function syncRates(force = false) {
-  const last = getPrefs().fxRefreshedAt
-  if (!force && last && Date.now() - last < 6 * 3600_000) return
-  try {
-    await refreshLatestRates()
-    await resolvePendingExpenses()
-  } catch {
-    // 没网就下次再说
-  }
+const TAB_PAGES: Record<string, ComponentType> = { '/': Home, '/stats': Stats, '/assets': Assets, '/me': Me }
+
+/** 打开过的标签页一直留着，只是藏起来：切回来时月份、筛选都在，也不用重新加载 */
+function TabPages({ path }: { path: string }) {
+  const [opened, setOpened] = useState<string[]>([])
+  if (path in TAB_PAGES && !opened.includes(path)) setOpened([...opened, path])
+  return opened.map((p) => {
+    const Page = TAB_PAGES[p]
+    return (
+      <Activity key={p} mode={p === path ? 'visible' : 'hidden'}>
+        <Page />
+      </Activity>
+    )
+  })
 }
 
-const onFirstConnect = () => showToast('已连上家里的 Mac，演示数据清掉啦', undefined, 4000)
-
-function useBoot(): boolean {
-  const [ready, setReady] = useState(false)
+/** 标签页记住各自滚到哪儿了；其他页面每次从顶部开始 */
+function useScrollMemory(path: string) {
+  const saved = useRef<Record<string, number>>({})
+  const current = useRef(path)
   useEffect(() => {
-    void (async () => {
-      try {
-        await ensureSeed()
-      } catch (err) {
-        console.error('初始化失败', err)
-      }
-      // 先看看家里的 Mac 在不在、要不要口令；连不上也照常用本地数据
-      const phase = await checkServer()
-      setReady(true)
-      if (phase !== 'locked') startSync({ onFirstConnect })
-    })()
-    void syncRates()
-    const onOnline = () => void syncRates(true)
-    const onVisible = () => document.visibilityState === 'visible' && void syncRates()
-    window.addEventListener('online', onOnline)
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      window.removeEventListener('online', onOnline)
-      document.removeEventListener('visibilitychange', onVisible)
+    // 返回时滚到哪儿由下面决定，不让浏览器自己再滚一次
+    window.history.scrollRestoration = 'manual'
+    const onScroll = () => {
+      saved.current[current.current] = window.scrollY
     }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
   }, [])
-  return ready
+  useLayoutEffect(() => {
+    current.current = path
+    window.scrollTo(0, TAB_PATHS.includes(path) ? (saved.current[path] ?? 0) : 0)
+  }, [path])
 }
+
+const UPDATE_CHECK_MS = 3600_000
 
 function UpdatePrompt() {
   const {
     needRefresh: [needRefresh],
     updateServiceWorker,
-  } = useRegisterSW()
+  } = useRegisterSW({
+    // 主屏幕 App 常常一直在后台、不会重新加载页面，浏览器就不会自己去看有没有新版本
+    onRegisteredSW(_url, registration) {
+      let checkedAt = Date.now()
+      document.addEventListener('visibilitychange', () => {
+        if (!registration || document.visibilityState !== 'visible' || Date.now() - checkedAt < UPDATE_CHECK_MS) return
+        checkedAt = Date.now()
+        registration.update().catch(() => {})
+      })
+    },
+  })
   useEffect(() => {
-    if (needRefresh) showToast('有新版本', { label: '刷新', run: () => void updateServiceWorker(true) }, 60_000)
+    if (needRefresh) pinToast('有新版本', { label: '刷新', run: () => void updateServiceWorker(true) })
   }, [needRefresh, updateServiceWorker])
   return null
 }
 
 export default function App() {
-  const ready = useBoot()
   const prefs = usePrefs()
-  const sync = useSyncState()
+  const locked = useLocked()
   const [location] = useLocation()
+  useScrollMemory(location)
 
-  useEffect(() => {
-    window.scrollTo(0, 0)
-  }, [location])
-
-  if (!ready) {
-    return (
-      <div className="flex min-h-dvh flex-col items-center justify-center gap-2 text-[14px] text-mute">
-        <div className="flex">
-          <Mascot avatar="cat-orange" size={56} className="anim-bob" />
-          <Mascot avatar="dog-shiba" size={56} className="anim-bob [animation-delay:.6s]" />
-        </div>
-        正在打开账本…
-      </div>
-    )
-  }
-
-  const withTabs = TAB_PATHS.includes(location) && sync.phase !== 'locked' && !!prefs.me
+  const isTab = TAB_PATHS.includes(location)
+  const withTabs = isTab && !locked && !!prefs.me
 
   return (
     <div className="relative mx-auto min-h-dvh max-w-[480px] px-4" style={{ paddingBottom: withTabs ? 'calc(84px + env(safe-area-inset-bottom))' : undefined }}>
-      {sync.phase === 'locked' ? (
-        <Unlock onFirstConnect={onFirstConnect} />
+      {locked ? (
+        <Unlock />
       ) : !prefs.me ? (
         <WhoAmI />
       ) : (
         <>
-          <Switch>
-            <Route path="/" component={Home} />
-            <Route path="/stats" component={Stats} />
-            <Route path="/assets" component={Assets} />
-            <Route path="/assets/new" component={AssetEdit} />
-            <Route path="/assets/:id/edit" component={AssetEdit} />
-            <Route path="/assets/:id" component={AssetDetail} />
-            <Route path="/me" component={Me} />
-            <Route path="/me/methods" component={MethodsPage} />
-            <Route path="/me/categories" component={CategoriesPage} />
-            <Route path="/me/currency" component={CurrencyPage} />
-            <Route path="/me/devices" component={Devices} />
-            <Route path="/expense/new" component={ExpenseEditor} />
-            <Route path="/expense/:id" component={ExpenseEditor} />
-            <Route>
-              <Redirect to="/" replace />
-            </Route>
-          </Switch>
+          <TabPages path={location} />
+          {!isTab && (
+            <Switch>
+              <Route path="/assets/new" component={AssetEdit} />
+              <Route path="/assets/update" component={AssetUpdate} />
+              <Route path="/assets/history" component={AssetHistory} />
+              <Route path="/assets/:id/edit" component={AssetEdit} />
+              <Route path="/assets/:id" component={AssetDetail} />
+              <Route path="/me/subscriptions" component={Subscriptions} />
+              <Route path="/me/methods" component={MethodsPage} />
+              <Route path="/me/categories" component={CategoriesPage} />
+              <Route path="/me/currency" component={CurrencyPage} />
+              <Route path="/me/devices" component={Devices} />
+              <Route path="/expense/new" component={ExpenseEditor} />
+              <Route path="/expense/:id" component={ExpenseEditor} />
+              <Route>
+                <Redirect to="/" replace />
+              </Route>
+            </Switch>
+          )}
           {withTabs && <TabBar />}
         </>
       )}

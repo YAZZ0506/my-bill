@@ -11,7 +11,6 @@ import {
   shiftAnchor,
   shiftCycle,
   shortRange,
-  todayStr,
 } from '@shared/dates'
 import type { Expense } from '@shared/types'
 import { IconChevronLeft, IconChevronRight, IconX } from '@tabler/icons-react'
@@ -33,7 +32,7 @@ import {
   useGo,
   useMoney,
 } from '@/components/ui'
-import { type Lookup, isCreditCard, useExpenses, useLookup } from '@/db/hooks'
+import { type Lookup, isCreditCard, useExpenses, useLookup, useToday } from '@/db/hooks'
 import { usePrefs } from '@/lib/prefs'
 import { byNewest, changePct, changeText, groupList, groupSum, sumUsd } from '@/lib/stats'
 
@@ -68,8 +67,10 @@ const NO_METHOD = '__none__'
 function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
   const prefs = usePrefs()
   const money = useMoney()
-  const today = todayStr()
-  const [anchor, setAnchor] = useState(today)
+  const today = useToday()
+  /** 在看哪一期；null 就是本期，过了这一期自动换到新的 */
+  const [pickedAnchor, setPickedAnchor] = useState<string | null>(null)
+  const anchor = pickedAnchor ?? today
   const [spender, setSpender] = useState<string | null>(null)
   const [method, setMethod] = useState<string | null>(null)
   const [openCat, setOpenCat] = useState<string | null>(null)
@@ -98,7 +99,7 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
   return (
     <>
       <div className="mb-1 flex items-center justify-between px-1 text-[14px]">
-        <button type="button" className="press p-1" aria-label="上一期" onClick={() => setAnchor(shiftAnchor(kind, anchor, -1))}>
+        <button type="button" className="press p-1" aria-label="上一期" onClick={() => setPickedAnchor(shiftAnchor(kind, anchor, -1))}>
           <IconChevronLeft size={20} />
         </button>
         <span>{periodLabel(kind, range, today, prefs.weekStart)}</span>
@@ -107,7 +108,10 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
           className="press p-1 disabled:opacity-30"
           aria-label="下一期"
           disabled={isCurrent}
-          onClick={() => setAnchor(shiftAnchor(kind, anchor, 1))}
+          onClick={() => {
+            const next = shiftAnchor(kind, anchor, 1)
+            setPickedAnchor(periodRange(kind, next, prefs.weekStart).end >= today ? null : next)
+          }}
         >
           <IconChevronRight size={20} />
         </button>
@@ -142,7 +146,7 @@ function PeriodStats({ kind, lk }: { kind: PeriodKind; lk: Lookup }) {
         )}
       </div>
 
-      {list.length === 0 ? (
+      {!all ? null : list.length === 0 ? (
         <Empty avatar={me?.avatar ?? 'cat-orange'} title="这段时间没有账">换个时间看看</Empty>
       ) : (
         <div className="space-y-3">
@@ -297,7 +301,7 @@ const CYCLES_SHOWN = 6
 function CardStats({ lk }: { lk: Lookup }) {
   const money = useMoney()
   const go = useGo()
-  const today = todayStr()
+  const today = useToday()
   const cards = lk.methods.filter((pm) => isCreditCard(pm))
   const [cardId, setCardId] = useState(cards[0]?.id ?? '')
   const [offset, setOffset] = useState(0)

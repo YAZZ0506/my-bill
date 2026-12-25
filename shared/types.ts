@@ -74,6 +74,30 @@ export interface Expense extends SyncFields {
   date: string
   note: string
   createdBy: string | null
+  /** 属于哪个每月订阅（自动记的，或者记的时候选了「每月」） */
+  subscriptionId?: string | null
+  /** 1：自动记的、还没有人改过（改过就是 0） */
+  auto?: 0 | 1
+}
+
+/** 每月订阅：到了扣款日自动记一笔 */
+export interface Subscription extends SyncFields {
+  id: string
+  /** 记账时写在备注里 */
+  name: string
+  /** 每次扣多少（原币最小单位） */
+  amount: number
+  currency: CurrencyCode
+  /** 每月几号扣（1–31，超过当月天数按月底算） */
+  day: number
+  spenderId: string
+  methodId: string | null
+  categoryId: string
+  /** 这天（含）之后的扣款日才自动记，更早的不补 */
+  startDate: string
+  /** 停掉的日期，从这天起不再记；null 表示还在扣 */
+  stoppedAt: string | null
+  createdBy: string | null
 }
 
 export interface Photo extends SyncFields {
@@ -115,6 +139,8 @@ export interface AssetAccount extends SyncFields {
   currency: CurrencyCode
   sort: number
   archived: 0 | 1
+  /** 停用的日期：从这天起不计入总资产，之前的走势不变（老数据可能没有） */
+  archivedAt?: string | null
   note: string
 }
 
@@ -125,6 +151,8 @@ export interface AssetSnapshot extends SyncFields {
   /** 余额（最小单位整数） */
   balance: number
   fxRate: number
+  /** 记的时候没网、用了旧汇率是 pending，联网后补上（老数据没有这个字段） */
+  fxStatus?: FxStatus
   amountUsd: number
   note: string
 }

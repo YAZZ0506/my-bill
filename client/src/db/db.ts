@@ -8,6 +8,7 @@ import type {
   Member,
   PaymentMethod,
   Photo,
+  Subscription,
   SyncFields,
 } from '@shared/types'
 import { DEFAULT_METHODS } from './defaults'
@@ -21,6 +22,7 @@ export class LedgerDB extends Dexie {
   fxRates!: EntityTable<FxRate, 'key'>
   assetAccounts!: EntityTable<AssetAccount, 'id'>
   assetSnapshots!: EntityTable<AssetSnapshot, 'id'>
+  subscriptions!: EntityTable<Subscription, 'id'>
 
   constructor() {
     super('miaowang-ledger')
@@ -74,6 +76,13 @@ export class LedgerDB extends Dexie {
       photos: 'id, expenseId, uploaded, dirty',
       assetAccounts: 'id, sort, dirty',
       assetSnapshots: 'id, accountId, date, dirty',
+    })
+    // v5：数每笔账有几张照片时只看索引，不用把照片读出来
+    this.version(5).stores({ photos: 'id, expenseId, uploaded, dirty, [expenseId+deleted]' })
+    // v6：每月订阅
+    this.version(6).stores({
+      subscriptions: 'id, dirty',
+      expenses: 'id, date, spenderId, methodId, categoryId, fxStatus, updatedAt, dirty, subscriptionId',
     })
   }
 }

@@ -16,6 +16,8 @@ interface CelebrateState {
 }
 
 let toast: ToastState | null = null
+/** 一直留着的提示（有新版本）：别的提示说完之后再回来，不会被一句「记好啦」顶掉 */
+let pinned: ToastState | null = null
 let celebrate: CelebrateState | null = null
 let seq = 0
 const listeners = new Set<() => void>()
@@ -31,10 +33,16 @@ export function showToast(text: string, action?: ToastState['action'], ms = 2600
   emit()
   setTimeout(() => {
     if (toast?.id === id) {
-      toast = null
+      toast = pinned
       emit()
     }
   }, ms)
+}
+
+export function pinToast(text: string, action: NonNullable<ToastState['action']>): void {
+  pinned = { id: ++seq, text, action }
+  toast ??= pinned
+  emit()
 }
 
 export function showCelebrate(avatar: AvatarId, card?: string): void {
@@ -82,17 +90,18 @@ export function Overlays() {
       {toast && (
         <div
           key={toast.id}
-          className="fixed left-1/2 z-50 flex items-center gap-3 rounded-full border-[1.5px] border-ink bg-ink px-4 py-2 text-[14px] text-cream"
+          className="fixed left-1/2 z-50 flex w-max max-w-[min(448px,calc(100vw-32px))] items-center gap-3 rounded-[20px] border-[1.5px] border-ink bg-ink px-4 py-2 text-[14px] text-cream"
           style={{ bottom: 'calc(96px + env(safe-area-inset-bottom))', animation: 'toast-in .22s ease both', transform: 'translateX(-50%)' }}
         >
           <span>{toast.text}</span>
           {toast.action && (
             <button
               type="button"
-              className="font-semibold text-honey"
+              className="shrink-0 font-semibold text-honey"
               onClick={() => {
                 toast?.action?.run()
-                toast = null
+                if (toast === pinned) pinned = null
+                toast = pinned
                 emit()
               }}
             >

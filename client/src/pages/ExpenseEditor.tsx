@@ -1,19 +1,20 @@
 import { evalExpr, hasOperator, pressKey, type KeypadKey } from '@shared/calc'
 import { CURRENCIES, CURRENCY_LIST, formatMoney, fromMinor, minorToInput, toUsdCents } from '@shared/currency'
-import { addDays, monthDay, todayStr } from '@shared/dates'
+import { addDays, dayLabel, monthDay, todayStr } from '@shared/dates'
 import type { CurrencyCode, Expense, Photo } from '@shared/types'
-import { IconCalendar, IconCameraPlus, IconChevronDown, IconPencil, IconPhoto, IconSettings, IconTrash, IconX } from '@tabler/icons-react'
+import { IconCalendar, IconCameraPlus, IconChevronDown, IconPencil, IconPhoto, IconRepeat, IconSettings, IconTrash, IconX } from '@tabler/icons-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Keypad } from '@/components/Keypad'
 import { Mascot } from '@/components/Mascot'
 import { PhotoViewer, Sheet } from '@/components/Sheet'
 import { showCelebrate, showToast } from '@/components/Toast'
-import { CategoryBadge, MethodBadge, PageHeader, cardFor, cx, memberColors, useBack, useGo } from '@/components/ui'
+import { CategoryBadge, ChipStrip, MethodBadge, PageHeader, cardFor, cx, memberColors, useBack, useGo } from '@/components/ui'
 import { alive, db, newId, syncFields, touched } from '@/db/db'
 import { useLookup } from '@/db/hooks'
-import { type ResolvedFx, resolveFx } from '@/lib/fx'
+import { type ResolvedFx, resolveFx, resolvePending } from '@/lib/fx'
 import { processPhoto, useThumbSrc } from '@/lib/photos'
 import { setPref, usePrefs } from '@/lib/prefs'
+import { recordDue, useSubscriptions } from '@/lib/subscriptions'
 
 interface Form {
   spenderId: string
@@ -25,9 +26,21 @@ interface Form {
   note: string
   /** 手动改成账单上的实际美元金额（美分） */
   manualUsd: number | null
+  /** 以后每个月这天自动记一笔 */
+  repeat: boolean
 }
 
 type DraftPhoto = Omit<Photo, keyof ReturnType<typeof syncFields> | 'expenseId' | 'uploaded'> & { isNew: boolean }
+
+interface Draft {
+  id: string | undefined
+  original: Expense | null
+  form: Form
+  photos: DraftPhoto[]
+  removed: string[]
+}
+/** 去「管理」加分类、支付方式时，填了一半的内容先放在这里，回来接着填 */
+let parked: Draft | null = null
 
 export default function ExpenseEditor({ params }: { params: { id?: string } }) {
   const editingId = params.id
@@ -35,19 +48,25 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
   const prefs = usePrefs()
   const back = useBack('/')
   const go = useGo()
-  const [form, setForm] = useState<Form | null>(null)
-  const [photos, setPhotos] = useState<DraftPhoto[]>([])
-  const [removed, setRemoved] = useState<string[]>([])
+  const [draft] = useState(() => (parked?.id === editingId ? parked : null))
+  const [form, setForm] = useState<Form | null>(draft?.form ?? null)
+  const [photos, setPhotos] = useState<DraftPhoto[]>(draft?.photos ?? [])
+  const [removed, setRemoved] = useState<string[]>(draft?.removed ?? [])
   const [processing, setProcessing] = useState(0)
   const [busy, setBusy] = useState(false)
   const [curOpen, setCurOpen] = useState(false)
   const [viewer, setViewer] = useState<DraftPhoto | null>(null)
-  const [fx, setFx] = useState<ResolvedFx | null>(null)
+  /** 查到的汇率，连同它是哪个币种、哪天的 */
+  const [found, setFound] = useState<{ key: string; fx: ResolvedFx } | null>(null)
   const [manualOpen, setManualOpen] = useState(false)
   const [manualText, setManualText] = useState('')
-  const original = useRef<Expense | null>(null)
+  const original = useRef<Expense | null>(draft?.original ?? null)
   const fileInput = useRef<HTMLInputElement>(null)
   const today = todayStr()
+
+  useEffect(() => {
+    parked = null
+  }, [])
 
   // 载入要编辑的账，或者按习惯填好默认值
   useEffect(() => {
@@ -72,6 +91,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
           date: e.date,
           note: e.note,
           manualUsd: e.fxStatus === 'manual' ? e.amountUsd : null,
+          repeat: false,
         })
         return
       }
@@ -85,20 +105,28 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         date: today,
         note: '',
         manualUsd: null,
+        repeat: false,
       })
     })()
   }, [lk, form, editingId, prefs.me, prefs.lastMethodId, prefs.defaultCurrency, today, back])
 
-  // 外币按消费日期取汇率（只用来预览「≈ $」，保存时会再确认一次）
+  // 外币按消费日期取汇率。换了币种或日期、新汇率还没查到时先不显示「≈」，不拿上一个币种的来凑
   const currency = form?.currency ?? 'USD'
   const date = form?.date ?? today
+  const fxKey = `${currency}|${date}`
   useEffect(() => {
     let alive = true
-    resolveFx(currency, date).then((r) => alive && setFx(r))
+    resolveFx(currency, date).then((fx) => alive && setFound({ key: fxKey, fx }))
     return () => {
       alive = false
     }
-  }, [currency, date])
+  }, [currency, date, fxKey])
+  // 改以前的账时，币种和日期没变就沿用当时的汇率：只是改个备注，金额不能跟着变
+  const orig = original.current
+  const kept: ResolvedFx | null = orig?.fxStatus === 'auto' && orig.currency === currency && orig.date === date ? { rate: orig.fxRate, fxDate: orig.fxDate, status: 'auto' } : null
+  const fx = kept ?? (found?.key === fxKey ? found.fx : null)
+  /** 这笔账属于哪个还在扣的订阅 */
+  const subscription = useSubscriptions()?.find((s) => s.id === orig?.subscriptionId && !s.stoppedAt)
 
   const digits = CURRENCIES[currency].digits
   const amount = useMemo(() => (form ? (evalExpr(form.expr, digits) ?? 0) : 0), [form, digits])
@@ -153,6 +181,12 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
     if (!p.isNew) setRemoved((r) => [...r, p.id])
   }
 
+  /** 去管理页，回来时接着填 */
+  const manage = (path: string) => {
+    parked = { id: editingId, original: original.current, form, photos, removed }
+    go(path)
+  }
+
   const save = async () => {
     if (amount <= 0) {
       showToast(hasOperator(form.expr) && amount < 0 ? '算出来是负数，检查一下' : '先输入金额')
@@ -166,9 +200,13 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
       showToast('照片还在处理，稍等一下')
       return
     }
+    const note = form.note.trim()
+    if (form.repeat && !note) {
+      showToast('在备注里写一下是什么订阅，比如 Netflix')
+      return
+    }
     setBusy(true)
     try {
-      const orig = original.current
       let rate = 1
       let fxDate: string | null = null
       let fxStatus: Expense['fxStatus'] = 'base'
@@ -180,7 +218,8 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
           fxStatus = 'manual'
           amountUsd = form.manualUsd
         } else {
-          const r = await resolveFx(currency, form.date)
+          // 不等网络：汇率还没查到就先用本机最近的，标成「待更新」，保存后再补
+          const r = fx?.status === 'auto' ? fx : await resolveFx(currency, form.date, false)
           rate = r.rate
           fxDate = r.fxDate
           fxStatus = r.status
@@ -189,6 +228,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
       }
       const now = Date.now()
       const id = editingId ?? newId()
+      const newSubscription = form.repeat && !subscription ? newId() : null
       const record: Expense = {
         ...(orig ?? syncFields(now)),
         id,
@@ -202,14 +242,33 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         methodId: form.methodId,
         categoryId: form.categoryId,
         date: form.date,
-        note: form.note.trim(),
+        note,
         createdBy: orig?.createdBy ?? prefs.me,
+        subscriptionId: newSubscription ?? orig?.subscriptionId ?? null,
+        auto: 0,
         updatedAt: now,
         deleted: 0,
         dirty: 1,
       }
-      await db.transaction('rw', [db.expenses, db.photos], async () => {
+      await db.transaction('rw', [db.expenses, db.photos, db.subscriptions], async () => {
         await db.expenses.put(record)
+        if (newSubscription) {
+          await db.subscriptions.add({
+            ...syncFields(now),
+            id: newSubscription,
+            name: note,
+            amount,
+            currency,
+            day: Number(form.date.slice(8)),
+            spenderId: form.spenderId,
+            methodId: form.methodId,
+            categoryId: record.categoryId,
+            // 这个月的就是正在记的这笔，从下个月开始自动记
+            startDate: addDays(form.date, 1),
+            stoppedAt: null,
+            createdBy: prefs.me,
+          })
+        }
         const fresh = photos.filter((p) => p.isNew)
         if (fresh.length) {
           await db.photos.bulkAdd(
@@ -219,10 +278,12 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         for (const [i, p] of photos.entries()) if (!p.isNew && p.sort !== i) await db.photos.update(p.id, touched({ sort: i }))
         for (const pid of removed) await db.photos.update(pid, touched({ deleted: 1 as const }))
       })
+      if (fxStatus === 'pending') void resolvePending().catch(() => {})
       if (form.methodId) setPref('lastMethodId', form.methodId)
       const spender = lk.member(form.spenderId)
       if (spender) showCelebrate(spender.avatar, cardFor(form.spenderId, lk.method(form.methodId)))
-      showToast(editingId ? '改好啦' : '记好啦')
+      showToast(newSubscription ? `记好啦，以后每月 ${Number(form.date.slice(8))} 号自动记` : editingId ? '改好啦' : '记好啦')
+      if (newSubscription) void recordDue()
       back()
     } finally {
       setBusy(false)
@@ -275,7 +336,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         })}
       </div>
 
-      <div className="-mx-4 mt-2.5 flex gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none]">
+      <ChipStrip className="mt-2.5">
         {methods.map((pm) => (
           <button
             type="button"
@@ -287,11 +348,11 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
             {pm.name}
           </button>
         ))}
-        <button type="button" onClick={() => go('/me/methods')} className="chip press shrink-0 border-dashed !py-1 text-mute">
+        <button type="button" onClick={() => manage('/me/methods')} className="chip press shrink-0 border-dashed !py-1 text-mute">
           <IconSettings size={14} />
           管理
         </button>
-      </div>
+      </ChipStrip>
 
       <div className="card mt-3 flex items-center gap-2 px-3 py-2">
         <button type="button" onClick={() => setCurOpen(true)} className="chip press !px-2 !text-[12px]" aria-label="选择币种">
@@ -320,7 +381,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
             <span className={cx('w-full truncate text-center', c.id === form.categoryId && 'font-semibold')}>{c.name}</span>
           </button>
         ))}
-        <button type="button" onClick={() => go('/me/categories')} className="press flex flex-col items-center gap-1 text-[12px] text-mute">
+        <button type="button" onClick={() => manage('/me/categories')} className="press flex flex-col items-center gap-1 text-[12px] text-mute">
           <span className="flex h-[38px] w-[38px] items-center justify-center rounded-full border-[1.5px] border-dashed border-ink bg-white text-ink">
             <IconSettings size={19} />
           </span>
@@ -328,7 +389,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         </button>
       </div>
 
-      <div className="mt-3 flex items-center gap-1.5">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
         {quick.map((q) => (
           <button type="button" key={q.label} onClick={() => set({ date: q.date })} className={cx('chip press', form.date === q.date && 'chip-on')}>
             {q.label}
@@ -337,7 +398,7 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         ))}
         <label className={cx('chip press relative', customDate && 'chip-on')}>
           <IconCalendar size={15} />
-          {customDate && monthDay(form.date)}
+          {customDate && (form.date.slice(0, 4) === today.slice(0, 4) ? monthDay(form.date) : dayLabel(form.date, today))}
           <input
             type="date"
             value={form.date}
@@ -346,20 +407,30 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
             aria-label="选择日期"
           />
         </label>
+        <button
+          type="button"
+          onClick={() => (subscription ? manage('/me/subscriptions') : set({ repeat: !form.repeat }))}
+          className={cx('chip press', (form.repeat || subscription) && 'chip-on')}
+          aria-pressed={form.repeat || !!subscription}
+        >
+          <IconRepeat size={14} />
+          每月
+        </button>
+        {form.date > today && <span className="text-[12px] text-bad">这天还没到</span>}
       </div>
+
+      {(form.repeat || subscription) && (
+        <p className="mt-1.5 px-1 text-[12px] text-mute">{subscription ? `每月 ${subscription.day} 号自动记，点「每月」去改金额或停掉` : `以后每月 ${Number(form.date.slice(8))} 号自动记一笔，不用再输`}</p>
+      )}
 
       <div className="mt-2 flex items-center gap-1.5">
         <input
           className="field !py-1.5 text-[15px]"
-          placeholder="备注（可不填）"
+          placeholder={form.repeat ? '是什么订阅，比如 Netflix' : '备注（可不填）'}
           value={form.note}
           maxLength={60}
           onChange={(e) => set({ note: e.target.value })}
         />
-        {photos.map((p) => (
-          <Thumb key={p.id} photo={p} onOpen={() => setViewer(p)} onRemove={() => removePhoto(p)} />
-        ))}
-        {processing > 0 && <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-ink bg-white text-[12px] text-mute">…</div>}
         {photos.length < 9 && (
           <button
             type="button"
@@ -372,6 +443,14 @@ export default function ExpenseEditor({ params }: { params: { id?: string } }) {
         )}
         <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => { void addPhotos(e.target.files); e.target.value = '' }} />
       </div>
+      {(photos.length > 0 || processing > 0) && (
+        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pt-2.5 pb-0.5 [scrollbar-width:none]">
+          {photos.map((p) => (
+            <Thumb key={p.id} photo={p} onOpen={() => setViewer(p)} onRemove={() => removePhoto(p)} />
+          ))}
+          {processing > 0 && <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-ink bg-white text-[12px] text-mute">处理中</div>}
+        </div>
+      )}
 
       <div className="mt-auto pt-3">
         <Keypad onKey={onKey} onDone={save} noDecimal={digits === 0} busy={busy} doneLabel={editingId ? '保存' : '完成'} />
@@ -419,11 +498,11 @@ function Thumb({ photo, onOpen, onRemove }: { photo: DraftPhoto; onOpen: () => v
   // 不在家时，另一部手机拍的照片（还没存到这部手机上）读不到
   const [broken, setBroken] = useState<string | null>(null)
   return (
-    <div className="relative h-10 w-10 shrink-0">
+    <div className="relative h-12 w-12 shrink-0">
       <button
         type="button"
         onClick={onOpen}
-        className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border-[1.5px] border-ink bg-white text-faint"
+        className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-lg border-[1.5px] border-ink bg-white text-faint"
         aria-label="查看照片"
       >
         {url && broken !== url ? <img src={url} alt="" className="h-full w-full object-cover" onError={() => setBroken(url)} /> : <IconPhoto size={20} />}

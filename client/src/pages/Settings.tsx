@@ -2,6 +2,7 @@ import { CURRENCIES, CURRENCY_LIST, FOREIGN_CURRENCIES } from '@shared/currency'
 import type { Category, CurrencyCode, PaymentMethod } from '@shared/types'
 import { IconArrowDown, IconArrowUp, IconEye, IconEyeOff, IconPlus, IconRefresh } from '@tabler/icons-react'
 import dayjs from 'dayjs'
+import type { Table } from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { Mascot } from '@/components/Mascot'
@@ -10,10 +11,29 @@ import { showToast } from '@/components/Toast'
 import { CategoryBadge, MethodBadge, PageHeader, cx } from '@/components/ui'
 import { alive, db, newId, syncFields, touched } from '@/db/db'
 import { type Lookup, useLookup } from '@/db/hooks'
-import { rateText, refreshLatestRates, resolvePendingExpenses, useLatestRates } from '@/lib/fx'
+import { rateText, refreshLatestRates, resolvePending, useLatestRates } from '@/lib/fx'
 import { CATEGORY_COLORS, CATEGORY_ICONS, METHOD_ICONS } from '@/lib/icons'
 import { setPref, usePrefs } from '@/lib/prefs'
+import { useSubscriptions } from '@/lib/subscriptions'
 import { Group } from './Me'
+
+/**
+ * 上移 / 下移一位。按新的顺序重新编号，只写有变化的几条：
+ * 删过、或者两部手机各加过之后，会有几条的序号相同，光是互换序号就挪不动。
+ */
+async function moveRow(kind: 'methods' | 'categories', rows: { id: string; sort: number }[], from: number, step: -1 | 1): Promise<void> {
+  const to = from + step
+  if (!rows[from] || !rows[to]) return
+  const order = [...rows]
+  ;[order[from], order[to]] = [order[to], order[from]]
+  const table = db[kind] as unknown as Table<{ id: string; sort: number }, string>
+  await db.transaction('rw', table, async () => {
+    for (const [i, row] of order.entries()) if (row.sort !== i) await table.update(row.id, touched({ sort: i }))
+  })
+}
+
+/** 新加的排在最后 */
+const nextSort = (rows: { sort: number }[]) => rows.reduce((max, r) => Math.max(max, r.sort), -1) + 1
 
 // ———————————————————— 支付方式 ————————————————————
 
@@ -22,15 +42,7 @@ export function MethodsPage() {
   const [editing, setEditing] = useState<PaymentMethod | 'new' | null>(null)
   if (!lk) return null
   const list = lk.methods
-  const move = async (i: number, d: -1 | 1) => {
-    const a = list[i]
-    const b = list[i + d]
-    if (!a || !b) return
-    await db.transaction('rw', db.methods, async () => {
-      await db.methods.update(a.id, touched({ sort: b.sort }))
-      await db.methods.update(b.id, touched({ sort: a.sort }))
-    })
-  }
+  const move = (i: number, step: -1 | 1) => moveRow('methods', list, i, step)
   return (
     <div className="pb-8">
       <PageHeader
@@ -78,18 +90,19 @@ export function MethodsPage() {
       <p className="mt-2 px-1 text-[12px] leading-relaxed text-mute">
         信用卡设了账单日之后，统计页的「信用卡」会按账单周期汇总，方便对账。隐藏的支付方式不会出现在记一笔里，以前的账不受影响。
       </p>
-      {editing && <MethodSheet lk={lk} method={editing === 'new' ? null : editing} count={list.length} onClose={() => setEditing(null)} />}
+      {editing && <MethodSheet lk={lk} method={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </div>
   )
 }
 
-function MethodSheet({ lk, method, count, onClose }: { lk: Lookup; method: PaymentMethod | null; count: number; onClose: () => void }) {
+function MethodSheet({ lk, method, onClose }: { lk: Lookup; method: PaymentMethod | null; onClose: () => void }) {
   const [name, setName] = useState(method?.name ?? '')
   const [icon, setIcon] = useState(method?.icon ?? 'credit-card')
-  const [color, setColor] = useState(method?.color ?? CATEGORY_COLORS[count % CATEGORY_COLORS.length])
+  const [color, setColor] = useState(method?.color ?? CATEGORY_COLORS[lk.methods.length % CATEGORY_COLORS.length])
   const [ownerId, setOwnerId] = useState<string | null>(method?.ownerId ?? null)
   const [statementDay, setStatementDay] = useState<number | null>(method?.statementDay ?? null)
   const used = useLiveQuery(() => (method ? db.expenses.where('methodId').equals(method.id).filter(alive).count() : 0), [method?.id])
+  const usedBy = useSubscriptions()?.find((s) => s.methodId === method?.id)
   const save = async () => {
     const n = name.trim()
     if (!n) {
@@ -98,13 +111,17 @@ function MethodSheet({ lk, method, count, onClose }: { lk: Lookup; method: Payme
     }
     const fields = { name: n, icon, color, ownerId, statementDay }
     if (method) await db.methods.update(method.id, touched(fields))
-    else await db.methods.add({ ...syncFields(), id: newId(), ...fields, sort: count, hidden: 0 })
+    else await db.methods.add({ ...syncFields(), id: newId(), ...fields, sort: nextSort(lk.methods), hidden: 0 })
     onClose()
   }
   const remove = async () => {
     if (!method) return
     if (used) {
       showToast(`有 ${used} 笔账用了它，可以先隐藏`)
+      return
+    }
+    if (usedBy) {
+      showToast(`每月订阅「${usedBy.name}」在用它，先去那边换一个`)
       return
     }
     if (window.confirm(`删除「${method.name}」？`)) {
@@ -188,15 +205,7 @@ export function CategoriesPage() {
   const [editing, setEditing] = useState<Category | 'new' | null>(null)
   if (!lk) return null
   const list = lk.categories
-  const move = async (i: number, d: -1 | 1) => {
-    const a = list[i]
-    const b = list[i + d]
-    if (!a || !b) return
-    await db.transaction('rw', db.categories, async () => {
-      await db.categories.update(a.id, touched({ sort: b.sort }))
-      await db.categories.update(b.id, touched({ sort: a.sort }))
-    })
-  }
+  const move = (i: number, step: -1 | 1) => moveRow('categories', list, i, step)
   return (
     <div className="pb-8">
       <PageHeader
@@ -233,16 +242,17 @@ export function CategoriesPage() {
         ))}
       </div>
       <p className="mt-2 px-1 text-[12px] text-mute">隐藏的分类不会出现在记一笔里，以前的账不受影响。</p>
-      {editing && <CategorySheet category={editing === 'new' ? null : editing} count={list.length} onClose={() => setEditing(null)} />}
+      {editing && <CategorySheet lk={lk} category={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </div>
   )
 }
 
-function CategorySheet({ category, count, onClose }: { category: Category | null; count: number; onClose: () => void }) {
+function CategorySheet({ lk, category, onClose }: { lk: Lookup; category: Category | null; onClose: () => void }) {
   const [name, setName] = useState(category?.name ?? '')
   const [icon, setIcon] = useState(category?.icon ?? 'dots')
-  const [color, setColor] = useState(category?.color ?? CATEGORY_COLORS[count % CATEGORY_COLORS.length])
+  const [color, setColor] = useState(category?.color ?? CATEGORY_COLORS[lk.categories.length % CATEGORY_COLORS.length])
   const used = useLiveQuery(() => (category ? db.expenses.where('categoryId').equals(category.id).filter(alive).count() : 0), [category?.id])
+  const usedBy = useSubscriptions()?.find((s) => s.categoryId === category?.id)
   const save = async () => {
     const n = name.trim()
     if (!n) {
@@ -250,13 +260,17 @@ function CategorySheet({ category, count, onClose }: { category: Category | null
       return
     }
     if (category) await db.categories.update(category.id, touched({ name: n, icon, color }))
-    else await db.categories.add({ ...syncFields(), id: newId(), name: n, icon, color, sort: count, hidden: 0 })
+    else await db.categories.add({ ...syncFields(), id: newId(), name: n, icon, color, sort: nextSort(lk.categories), hidden: 0 })
     onClose()
   }
   const remove = async () => {
     if (!category) return
     if (used) {
       showToast(`有 ${used} 笔账用了这个分类，可以先隐藏它`)
+      return
+    }
+    if (usedBy) {
+      showToast(`每月订阅「${usedBy.name}」在用它，先去那边换一个`)
       return
     }
     if (window.confirm(`删除「${category.name}」？`)) {
@@ -327,7 +341,7 @@ export function CurrencyPage() {
     setBusy(true)
     try {
       await refreshLatestRates()
-      const fixed = await resolvePendingExpenses()
+      const fixed = await resolvePending()
       showToast(fixed ? `汇率更新了，${fixed} 笔账重新换算` : '汇率已是最新')
     } catch {
       showToast('网络不太好，稍后再试')

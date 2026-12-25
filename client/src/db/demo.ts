@@ -4,7 +4,7 @@ import { FALLBACK_RATES, toMinor, toUsdCents } from '@shared/currency'
 import { addDays, todayStr } from '@shared/dates'
 import type { AssetAccount, AssetSnapshot, AssetType, CurrencyCode, Expense, FxStatus } from '@shared/types'
 import dayjs from 'dayjs'
-import { fetchSeries, findRate } from '@/lib/fx'
+import { fetchSeries, lastRate } from '@/lib/fx'
 import { db, newId } from './db'
 
 function mulberry32(seed: number) {
@@ -88,7 +88,7 @@ export async function seedDemo(): Promise<void> {
 
   let online = true
   try {
-    await fetchSeries(assetStart, today)
+    await fetchSeries(assetStart, today, 5000)
   } catch {
     online = false
   }
@@ -103,7 +103,7 @@ export async function seedDemo(): Promise<void> {
 
   const fxFor = async (currency: CurrencyCode, date: string): Promise<{ rate: number; fxDate: string | null; status: FxStatus }> => {
     if (currency === 'USD') return { rate: 1, fxDate: null, status: 'base' }
-    const r = await findRate(currency, date, 10)
+    const r = await lastRate(currency, date)
     if (r) return { rate: r.rate, fxDate: r.date, status: 'auto' }
     return { rate: FALLBACK_RATES[currency], fxDate: null, status: online ? 'auto' : 'pending' }
   }
@@ -228,12 +228,14 @@ export async function hasDemo(): Promise<boolean> {
   return !!(e || a)
 }
 
-export async function clearDemo(): Promise<void> {
-  await db.transaction('rw', [db.expenses, db.photos, db.assetAccounts, db.assetSnapshots], async () => {
+/** 返回清掉了几条 */
+export async function clearDemo(): Promise<number> {
+  return db.transaction('rw', [db.expenses, db.photos, db.assetAccounts, db.assetSnapshots], async () => {
     const ids = (await db.expenses.filter((x) => x.demo === 1).primaryKeys()) as string[]
     await db.photos.where('expenseId').anyOf(ids).delete()
     await db.expenses.bulkDelete(ids)
-    await db.assetSnapshots.filter((x) => x.demo === 1).delete()
-    await db.assetAccounts.filter((x) => x.demo === 1).delete()
+    const snaps = await db.assetSnapshots.filter((x) => x.demo === 1).delete()
+    const accounts = await db.assetAccounts.filter((x) => x.demo === 1).delete()
+    return ids.length + snaps + accounts
   })
 }

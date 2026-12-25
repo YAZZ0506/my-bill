@@ -1,4 +1,4 @@
-import { CURRENCIES, CURRENCY_LIST, toMinor, toUsdCents } from '@shared/currency'
+import { CURRENCIES, CURRENCY_LIST, toMinor } from '@shared/currency'
 import { todayStr } from '@shared/dates'
 import type { AssetType, CurrencyCode } from '@shared/types'
 import { useEffect, useState } from 'react'
@@ -7,7 +7,8 @@ import { showToast } from '@/components/Toast'
 import { PageHeader, cx, useBack, useGo } from '@/components/ui'
 import { alive, db, newId, syncFields, touched } from '@/db/db'
 import { useLookup } from '@/db/hooks'
-import { resolveFx } from '@/lib/fx'
+import { archivedOn } from '@/lib/assetTrend'
+import { saveBalances } from '@/lib/assets'
 import { ASSET_TYPES, ASSET_TYPE_ORDER } from '@/lib/icons'
 
 interface Form {
@@ -52,20 +53,20 @@ export default function AssetEdit({ params }: { params: { id?: string } }) {
           showToast('已经记过余额的平台不能改币种')
           return
         }
-        await db.assetAccounts.update(id, touched({ name, type: form.type, ownerId: form.ownerId, currency: form.currency, archived: form.archived ? (1 as const) : (0 as const) }))
+        const archived = form.archived ? (1 as const) : (0 as const)
+        // 记下停用的日期：之前的走势不变，从这天起才不计入总资产
+        const archivedAt = !archived ? null : ((old && archivedOn(old)) ?? todayStr())
+        await db.assetAccounts.update(id, touched({ name, type: form.type, ownerId: form.ownerId, currency: form.currency, archived, archivedAt }))
         showToast('改好啦')
         back()
         return
       }
       const accountId = newId()
-      const sort = await db.assetAccounts.count()
+      const sort = ((await db.assetAccounts.orderBy('sort').last())?.sort ?? -1) + 1
       await db.assetAccounts.add({ ...syncFields(), id: accountId, name, type: form.type, ownerId: form.ownerId, currency: form.currency, sort, archived: 0, note: '' })
       const value = Number.parseFloat(form.balance)
       if (Number.isFinite(value) && value >= 0) {
-        const balance = toMinor(value, form.currency)
-        const date = todayStr()
-        const fx = await resolveFx(form.currency, date)
-        await db.assetSnapshots.add({ ...syncFields(), id: newId(), accountId, date, balance, fxRate: fx.rate, amountUsd: toUsdCents(balance, form.currency, fx.rate), note: '' })
+        await saveBalances([{ account: { id: accountId, currency: form.currency }, balance: toMinor(value, form.currency) }], todayStr())
       }
       showToast('添加好啦')
       go(`/assets/${accountId}`, true)
@@ -154,7 +155,7 @@ export default function AssetEdit({ params }: { params: { id?: string } }) {
           <label className="card flex items-center justify-between px-4 py-3 text-[14px]">
             <span>
               停用
-              <span className="ml-1 text-[12px] text-mute">不计入总资产，记录还在</span>
+              <span className="ml-1 text-[12px] text-mute">从今天起不计入总资产，之前的走势不变</span>
             </span>
             <input type="checkbox" className="h-5 w-5 accent-[#4A3B33]" checked={form.archived} onChange={(e) => set({ archived: e.target.checked })} />
           </label>

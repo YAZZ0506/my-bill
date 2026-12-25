@@ -1,7 +1,6 @@
 // 照片：在手机上压缩成 JPEG（长边 2048），另外生成缩略图；保留拍摄时间和 GPS。
 // iPhone 的 HEIC 由 Safari 自己解码，所以这里统一走 <img> → canvas。
 import dayjs from 'dayjs'
-import exifr from 'exifr'
 import { useEffect, useState } from 'react'
 import { db } from '../db/db'
 import { photoUrl } from './api'
@@ -51,6 +50,8 @@ function render(img: HTMLImageElement, maxEdge: number, quality: number): Promis
 
 async function readMeta(file: Blob): Promise<Pick<ProcessedPhoto, 'takenAt' | 'lat' | 'lng'>> {
   try {
+    // 只有加照片时才用得到，不放在启动要加载的代码里
+    const { default: exifr } = await import('exifr')
     const meta = await exifr.parse(file, { tiff: true, exif: true, gps: true })
     const when: unknown = meta?.DateTimeOriginal ?? meta?.CreateDate
     const lat = typeof meta?.latitude === 'number' ? meta.latitude : null

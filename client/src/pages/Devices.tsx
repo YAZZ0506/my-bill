@@ -25,8 +25,12 @@ export default function Devices() {
 
   const revoke = async (d: DeviceInfo) => {
     if (!window.confirm(`让「${d.name}」退出？它要重新输口令才能再连上。`)) return
-    await revokeDevice(d.id)
-    showToast('已退出')
+    try {
+      await revokeDevice(d.id)
+      showToast('已退出')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '没退出成功，稍后再试')
+    }
     void load()
   }
 

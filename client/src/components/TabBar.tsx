@@ -21,7 +21,7 @@ export function TabBar() {
       <button
         type="button"
         key={t.path}
-        onClick={() => go(t.path, true)}
+        onClick={() => (active ? window.scrollTo({ top: 0, behavior: 'smooth' }) : go(t.path, true))}
         className={cx('flex w-14 flex-col items-center gap-0.5 text-[11px]', active ? 'text-text' : 'text-mute')}
       >
         <Icon size={23} stroke={active ? 2.1 : 1.7} />

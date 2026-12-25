@@ -1,4 +1,4 @@
-export const KINDS = ['members', 'methods', 'categories', 'expenses', 'photos', 'assetAccounts', 'assetSnapshots'] as const
+export const KINDS = ['members', 'methods', 'categories', 'subscriptions', 'expenses', 'photos', 'assetAccounts', 'assetSnapshots'] as const
 export type Kind = (typeof KINDS)[number]
 
 export interface Row {

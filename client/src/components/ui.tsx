@@ -1,7 +1,7 @@
 import { CURRENCY_LIST, formatMoney, type FormatOptions } from '@shared/currency'
 import type { Category, CurrencyCode, Member, PaymentMethod } from '@shared/types'
 import { IconArrowsExchange, IconChevronLeft } from '@tabler/icons-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect, useRef } from 'react'
 import { useLocation } from 'wouter'
 import { usdToDisplay, useLatestRates } from '@/lib/fx'
 import { categoryIcon, methodIcon } from '@/lib/icons'
@@ -30,7 +30,7 @@ export function useGo() {
 export function PageHeader({ title, back, right }: { title: ReactNode; back?: string; right?: ReactNode }) {
   const goBack = useBack(back)
   return (
-    <div className="safe-top sticky top-0 z-20 -mx-4 mb-3 flex items-center justify-between bg-cream/95 px-4 pb-2 backdrop-blur short:mb-2 short:pb-1.5">
+    <div className="safe-top sticky top-0 z-20 -mx-4 mb-3 flex items-center justify-between bg-cream px-4 pb-2 short:mb-2 short:pb-1.5">
       <div className="w-16">
         {back !== undefined && (
           <button type="button" onClick={goBack} className="press -ml-1 flex items-center text-[15px]" aria-label="返回">
@@ -71,6 +71,20 @@ export function Segmented<T extends string | number>({
   )
 }
 
+/** 一排可以左右滑的小标签。打开时先滑到选中的那个，不会藏在屏幕外面看不到 */
+export function ChipStrip({ children, className }: { children: ReactNode; className?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const on = box.current?.querySelector<HTMLElement>('.chip-on')
+    if (box.current && on) box.current.scrollLeft = on.offsetLeft - (box.current.clientWidth - on.offsetWidth) / 2
+  }, [])
+  return (
+    <div ref={box} className={cx('relative -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none]', className)}>
+      {children}
+    </div>
+  )
+}
+
 export function CategoryBadge({ category, size = 32, ring }: { category?: Category; size?: number; ring?: boolean }) {
   const Icon = categoryIcon(category?.icon ?? 'dots')
   return (
@@ -102,10 +116,31 @@ export function memberColors(m: Member | undefined): { color: string; tint: stri
   return { color: a.color, tint: a.tint, deep: a.deep }
 }
 
+/** 两人共同的平台，用这个颜色 */
+export const SHARED_COLORS = { color: '#A9D4B2', tint: '#DDEFE0' }
+
+/** 两个人的头像叠在一起，表示「共同」 */
+export function PairFace({ members, size }: { members: Member[]; size: number }) {
+  return (
+    <span className="flex shrink-0 items-center">
+      {members.slice(0, 2).map((m, i) => (
+        <Mascot key={m.id} avatar={m.avatar} size={size} className={i ? '-ml-1.5' : undefined} />
+      ))}
+    </span>
+  )
+}
+
 /** 刷别人的卡时，头像叼着那张卡（卡的颜色是支付方式的颜色） */
 export function cardFor(spenderId: string, method: PaymentMethod | undefined): string | undefined {
   return method?.ownerId && method.ownerId !== spenderId ? method.color : undefined
 }
+
+/** 带正负号的金额：+$320、-$45.60 */
+export function signedMoney(minor: number, currency: CurrencyCode, opts?: FormatOptions): string {
+  return `${minor > 0 ? '+' : ''}${formatMoney(minor, currency, opts)}`
+}
+
+export const toneOf = (delta: number): 'good' | 'bad' | 'mute' => (delta > 0 ? 'good' : delta < 0 ? 'bad' : 'mute')
 
 /** 按「显示币种」格式化美分金额 */
 export function useMoney() {

@@ -17,7 +17,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
     <div className="fixed inset-0 z-40 flex items-end justify-center">
       <button type="button" aria-label="关闭" className="anim-fade absolute inset-0 bg-ink/35" onClick={onClose} />
       <div
-        className="anim-sheet relative w-full max-w-[480px] rounded-t-3xl border-[1.5px] border-b-0 border-ink bg-cream px-4 pt-3"
+        className="anim-sheet relative max-h-[92dvh] w-full max-w-[480px] overflow-y-auto overscroll-contain rounded-t-3xl border-[1.5px] border-b-0 border-ink bg-cream px-4 pt-3"
         style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
       >
         <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-faint" />

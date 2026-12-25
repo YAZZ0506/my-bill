@@ -12,11 +12,18 @@ export interface Prefs {
   weekStart: WeekStart
   lastMethodId: string | null
   fxRefreshedAt: number | null
+  /** 汇率已经连续存下来的那一段日期，这段里随便哪天都能直接查，不用联网 */
+  fxFrom: string | null
+  fxTo: string | null
   /** 同步进度：上次拉到的版本号，以及对应的服务器 id */
   syncCursor: number
   syncServerId: string | null
+  /** 上次同步时这个版本认识哪几类数据；新版本多了一类，就要从头再拉一遍，不然会漏掉 */
+  syncKinds: string | null
   /** 上次和 Mac 同步成功的时间：不在家时也能看到账是哪天同步的 */
   lastSyncAt: number | null
+  /** 可能还有照片的缩略图没存到这部手机上；都存好之后就不用每次同步都翻一遍照片 */
+  thumbsPending: boolean
 }
 
 const DEFAULTS: Prefs = {
@@ -26,9 +33,13 @@ const DEFAULTS: Prefs = {
   weekStart: 1,
   lastMethodId: null,
   fxRefreshedAt: null,
+  fxFrom: null,
+  fxTo: null,
   syncCursor: 0,
   syncServerId: null,
+  syncKinds: null,
   lastSyncAt: null,
+  thumbsPending: true,
 }
 
 const KEY = 'miaowang.prefs'
@@ -48,14 +59,14 @@ const listeners = new Set<() => void>()
 export const getPrefs = () => state
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
-  updatePrefs({ [key]: value })
+  setPrefs({ [key]: value })
 }
 
 export function setSyncCheckpoint(syncServerId: string, syncCursor: number): void {
-  updatePrefs({ syncServerId, syncCursor })
+  setPrefs({ syncServerId, syncCursor })
 }
 
-function updatePrefs(patch: Partial<Prefs>): void {
+export function setPrefs(patch: Partial<Prefs>): void {
   state = { ...state, ...patch }
   try {
     localStorage.setItem(KEY, JSON.stringify(state))

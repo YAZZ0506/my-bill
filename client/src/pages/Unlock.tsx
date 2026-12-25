@@ -1,8 +1,9 @@
 import { IconLock } from '@tabler/icons-react'
 import { type FormEvent, useState } from 'react'
 import { Mascot } from '@/components/Mascot'
+import { connect } from '@/boot'
 import { OfflineError, unlock } from '@/lib/api'
-import { markUnlocked, startSync } from '@/lib/sync'
+import { markUnlocked } from '@/lib/sync'
 
 /** 设备的名字，方便在「已连接的设备」里认出来 */
 function guessDeviceName(): string {
@@ -15,7 +16,7 @@ function guessDeviceName(): string {
 }
 
 /** 第一次连上家里的 Mac：输一次家庭口令 */
-export default function Unlock({ onFirstConnect }: { onFirstConnect: () => void }) {
+export default function Unlock() {
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -31,7 +32,7 @@ export default function Unlock({ onFirstConnect }: { onFirstConnect: () => void 
     try {
       await unlock(code, guessDeviceName())
       markUnlocked()
-      startSync({ onFirstConnect })
+      connect()
     } catch (err) {
       if (err instanceof OfflineError) setError('连不上家里的 Mac：手机要连着家里的 Wi-Fi')
       else setError(err instanceof Error ? err.message : '连不上家里的 Mac')

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { evalExpr, pressKey, type KeypadKey } from './calc'
 import { formatMoney, fromUsdCents, minorToInput, toUsdCents } from './currency'
-import { billingCycle, dayHeader, periodRange, shiftCycle } from './dates'
+import { billingCycle, dayHeader, dayLabel, lastWorkday, monthRanges, periodRange, shiftCycle, timeTicks } from './dates'
 
 const type = (keys: KeypadKey[], digits = 2) => keys.reduce((e, k) => pressKey(e, k, digits), '')
 
@@ -67,6 +67,39 @@ describe('日期区间', () => {
     expect(dayHeader('2026-12-04', '2026-12-04')).toBe('今天 · 12月4日 周五')
     expect(dayHeader('2026-12-03', '2026-12-04')).toBe('昨天 · 12月3日 周四')
     expect(dayHeader('2025-12-03', '2026-12-04')).toBe('2025年12月3日 周三')
+  })
+})
+
+describe('对比和刻度用的日期', () => {
+  it('本月和上月同一段比，以前的月份整月比', () => {
+    expect(monthRanges('2026-12', '2026-12-25')).toEqual({ start: '2026-12-01', end: '2026-12-31', prevStart: '2026-11-01', prevEnd: '2026-11-25' })
+    expect(monthRanges('2026-11', '2026-12-25')).toEqual({ start: '2026-11-01', end: '2026-11-30', prevStart: '2026-10-01', prevEnd: '2026-10-31' })
+    // 3/31 时上个月没有 31 号
+    expect(monthRanges('2026-03', '2026-03-31').prevEnd).toBe('2026-02-28')
+  })
+
+  it('周末退到周五，工作日不变', () => {
+    expect(lastWorkday('2026-12-25')).toBe('2026-12-25')
+    expect(lastWorkday('2026-12-26')).toBe('2026-12-25')
+    expect(lastWorkday('2026-12-27')).toBe('2026-12-25')
+    expect(lastWorkday('2026-12-28')).toBe('2026-12-28')
+  })
+
+  it('日期写法：不是今年的带年份', () => {
+    expect(dayLabel('2026-12-04', '2026-12-25')).toBe('12月4日')
+    expect(dayLabel('2025-12-04', '2026-12-25')).toBe('2025年12月4日')
+  })
+
+  it('时间轴刻度：短的按天从今天往前数，长的落在每月 1 号，数量不会太多', () => {
+    expect(timeTicks('2026-12-25', '2026-12-25')).toEqual([{ date: '2026-12-25', label: '12/25' }])
+    expect(timeTicks('2026-11-25', '2026-12-25').map((t) => t.label)).toEqual(['11/27', '12/4', '12/11', '12/18', '12/25'])
+    expect(timeTicks('2026-06-25', '2026-12-25').map((t) => t.label)).toEqual(['7月', '8月', '9月', '10月', '11月', '12月'])
+    expect(timeTicks('2025-12-25', '2026-12-25').map((t) => t.label)).toEqual(['2026年', '3月', '5月', '7月', '9月', '11月'])
+    for (const start of ['2026-12-20', '2026-10-11', '2026-10-10', '2025-01-01', '2020-03-01']) {
+      const n = timeTicks(start, '2026-12-25').length
+      expect(n).toBeGreaterThan(1)
+      expect(n).toBeLessThanOrEqual(7)
+    }
   })
 })
 

@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OfflineError } from './api'
-import { getPrefs, setSyncCheckpoint } from './prefs'
+import { getPrefs, setPrefs, setSyncCheckpoint } from './prefs'
 import { syncNow, useSyncState } from './sync'
 import { KINDS, MAX_PUSH_BYTES, MAX_PUSH_ROWS, type Changes, type Kind, type Row, makeSyncBatch } from './syncBatch'
 
@@ -66,6 +66,7 @@ beforeEach(() => {
   // 默认拉不到照片（测试里没有 Mac）
   fetchMock.mockReset().mockRejectedValue(new TypeError('fetch failed'))
   setSyncCheckpoint('home', 5)
+  setPrefs({ thumbsPending: true, syncKinds: KINDS.join(',') })
 })
 afterAll(() => {
   vi.unstubAllGlobals()
@@ -114,6 +115,16 @@ describe('分批同步', () => {
     expect(useSyncState()).toMatchObject({ pending: 1, message: '1 条记录未通过校验，未同步', lastSyncAt })
   })
 
+  it('升级后多认识了一类数据：从头再拉一遍，之前跳过的能补回来', async () => {
+    setPrefs({ syncKinds: 'members,methods,categories,expenses' })
+    request.mockResolvedValueOnce(response(6, { changes: { subscriptions: [row('netflix', { name: 'Netflix' })] } })).mockResolvedValueOnce(response(6))
+    await syncNow()
+    expect(syncBody(request.mock.calls[0][1]).since).toBe(0)
+    expect(get('subscriptions', 'netflix')).toMatchObject({ name: 'Netflix', dirty: 0 })
+    await syncNow()
+    expect(syncBody(request.mock.calls[1][1]).since).toBe(6)
+  })
+
   it('中途断网时保留后续批次，重试不重发已确认的记录', async () => {
     put('expenses', ...Array.from({ length: MAX_PUSH_ROWS + 1 }, (_, i) => row(`e${i}`)))
     request.mockResolvedValueOnce(response(6)).mockRejectedValueOnce(new OfflineError())
@@ -150,6 +161,25 @@ describe('分批同步', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock.mock.calls[0][0]).toBe('/api/photos/other-phone?size=thumb')
     expect(get('photos', 'gone')?.thumb).toBeUndefined()
+  })
+
+  it('缩略图都存好之后不再翻照片表，拉到对方的新照片时再去取', async () => {
+    request.mockResolvedValueOnce(response(6))
+    await syncNow()
+    await vi.waitFor(() => expect(getPrefs().thumbsPending).toBe(false))
+
+    // 对方手机还没把照片传上来：先记着，下次同步再取
+    fetchMock.mockImplementation(async () => new Response('{}', { status: 404 }))
+    request.mockResolvedValueOnce(response(7, { changes: { photos: [row('new-photo', { deleted: 0 })] } }))
+    await syncNow()
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    expect(getPrefs().thumbsPending).toBe(true)
+
+    fetchMock.mockImplementation(async () => new Response(new Blob(['jpeg']), { headers: { 'content-type': 'image/jpeg' } }))
+    request.mockResolvedValueOnce(response(8))
+    await syncNow()
+    await vi.waitFor(() => expect(getPrefs().thumbsPending).toBe(false))
+    expect(get('photos', 'new-photo')?.thumb).toBeInstanceOf(Blob)
   })
 
   it.each([{ serverId: 'restored', since: 3 }, { serverId: 'home', since: 0 }])(

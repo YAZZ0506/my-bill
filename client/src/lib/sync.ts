@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react'
 import { db } from '../db/db'
 import { clearDemo } from '../db/demo'
 import { LockedError, OfflineError, api, getStatus, photoUrl } from './api'
-import { getPrefs, setPref, setSyncCheckpoint } from './prefs'
+import { getPrefs, setPref, setPrefs, setSyncCheckpoint } from './prefs'
 import { KINDS, type Changes, type Kind, type Pushed, type Row, makeSyncBatch } from './syncBatch'
 
 const table = (kind: Kind) => db[kind] as unknown as Table<Row, string>
@@ -41,6 +41,16 @@ export function useSyncState(): SyncState {
   )
 }
 
+/** 要不要先输口令。只在这一项变化时才重新渲染，不会每分钟同步一次就把整个页面刷一遍 */
+export const useLocked = (): boolean =>
+  useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => state.phase === 'locked',
+  )
+
 /** 看看服务器在不在、要不要口令 */
 export async function checkServer(): Promise<SyncPhase> {
   try {
@@ -73,7 +83,11 @@ interface SyncResponse {
   errors: { kind: Kind; id: string }[]
 }
 
+/** 每拉到一批没有缩略图的照片加一 */
+let photoBatch = 0
+
 async function applyResponse(pushed: Pushed, res: SyncResponse, failed: Set<string>): Promise<void> {
+  let newPhotos = false
   await db.transaction('rw', KINDS.map(table), async () => {
     // 服务端没有拒收、且没有在同步期间又改过的记录，才标成已同步。
     for (const kind of KINDS) {
@@ -97,9 +111,14 @@ async function applyResponse(pushed: Pushed, res: SyncResponse, failed: Set<stri
             ? { blob: local?.blob, thumb: local?.thumb, uploaded: local ? (local.uploaded as 0 | 1) : 1 }
             : {}
         await table(kind).put({ ...remote, ...keep, dirty: 0 } as Row)
+        if (kind === 'photos' && !remote.deleted && !local?.thumb) newPhotos = true
       }
     }
   })
+  if (newPhotos) {
+    photoBatch++
+    setPref('thumbsPending', true)
+  }
 }
 
 /** 服务器的数据库换过（比如从备份恢复）：本机所有记录都重新推一遍，把服务器补齐 */
@@ -146,6 +165,8 @@ async function runSync(): Promise<void> {
     return
   }
   update({ phase: 'syncing', message: null })
+  const kinds = KINDS.join(',')
+  if (getPrefs().syncKinds !== kinds) setPrefs({ syncKinds: kinds, syncCursor: 0 })
   const failed = new Set<string>()
   try {
     for (;;) {
@@ -156,9 +177,10 @@ async function runSync(): Promise<void> {
       // 旧备份可能还带着原来的身份；游标倒退时也要重新从头同步。
       const rewound = prefs.syncServerId === res.serverId && res.cursor < prefs.syncCursor
       const restored = !firstConnect && (prefs.syncServerId !== res.serverId || rewound)
+      let clearedDemo = false
       if (firstConnect) {
         // 第一次连上：演示数据清掉；没改过的默认设置以服务器为准，自己记过、改过的（dirty）照常推上去
-        await clearDemo()
+        clearedDemo = !!(await clearDemo())
       } else if (restored) {
         await markAllDirty()
         failed.clear()
@@ -166,7 +188,7 @@ async function runSync(): Promise<void> {
       for (const { kind, id } of [...oversized, ...res.errors]) failed.add(rowKey(kind, id))
       await applyResponse(pushed, res, failed)
       setSyncCheckpoint(res.serverId, rewound ? 0 : res.cursor)
-      if (firstConnect) showFirstConnect()
+      if (clearedDemo) onDemoCleared?.()
       if (!restored && !hasMore && !res.more) break
     }
     await uploadPhotos()
@@ -177,6 +199,7 @@ async function runSync(): Promise<void> {
       setPref('lastSyncAt', now)
       update({ phase: 'idle', pending, lastSyncAt: now })
     }
+    onSynced?.()
     void downloadThumbs()
   } catch (err) {
     const pending = await countPending()
@@ -190,16 +213,24 @@ let downloading = false
 
 /** 在家连得上 Mac 时，把另一部手机拍的照片缩略图存到这部手机上，出门也能看 */
 async function downloadThumbs(): Promise<void> {
-  if (downloading) return
+  // 找缺缩略图的照片要把照片表整个翻一遍，都存好了就不再翻，等拉到新照片时再说
+  if (downloading || !getPrefs().thumbsPending) return
   downloading = true
+  const batch = photoBatch
   try {
     const ids = await db.photos.filter((p) => !p.thumb && !p.deleted && p.demo !== 1).primaryKeys()
+    let missing = 0
     for (const id of ids) {
       const res = await fetch(photoUrl(id, 'thumb'), { credentials: 'same-origin', signal: AbortSignal.timeout(20_000) })
       // 404：对方手机还没把照片传上来，下次同步再取
-      if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) continue
+      if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) {
+        missing++
+        continue
+      }
       await db.photos.update(id, { thumb: await res.blob() })
     }
+    // 下载的这会儿又拉到了新照片，就留着标记，下次接着取
+    if (!missing && batch === photoBatch) setPref('thumbsPending', false)
   } catch {
     // 中途断了就下次再说
   } finally {
@@ -207,8 +238,8 @@ async function downloadThumbs(): Promise<void> {
   }
 }
 
-let onFirstConnect: (() => void) | null = null
-const showFirstConnect = () => onFirstConnect?.()
+let onDemoCleared: (() => void) | null = null
+let onSynced: (() => void) | null = null
 
 export function syncNow(): Promise<void> {
   if (state.phase === 'locked') return Promise.resolve()
@@ -238,8 +269,9 @@ export function scheduleSync(delay = 1500): void {
 let started = false
 
 /** 启动自动同步：本地一有改动就排队推送；打开、切回前台、联网时拉一次；开着时每分钟拉一次 */
-export function startSync(opts: { onFirstConnect?: () => void } = {}): void {
-  onFirstConnect = opts.onFirstConnect ?? null
+export function startSync(opts: { onDemoCleared?: () => void; onSynced?: () => void } = {}): void {
+  onDemoCleared = opts.onDemoCleared ?? null
+  onSynced = opts.onSynced ?? null
   if (started) {
     void syncNow()
     return
@@ -249,8 +281,10 @@ export function startSync(opts: { onFirstConnect?: () => void } = {}): void {
     table(kind).hook('creating', (_key, obj) => {
       if (obj.dirty === 1 && obj.demo !== 1) scheduleSync()
     })
-    table(kind).hook('updating', (mods) => {
-      if ((mods as Partial<Row>).dirty === 1) scheduleSync()
+    // mods 里只有变了的字段：再改一条还没同步的记录时，dirty 本来就是 1，不会出现在里面
+    table(kind).hook('updating', (mods, _key, obj) => {
+      const m = mods as Partial<Row>
+      if (m.updatedAt !== undefined && (m.dirty ?? obj.dirty) === 1) scheduleSync()
     })
   }
   window.addEventListener('online', () => void syncNow())

@@ -66,6 +66,19 @@ export function periodLabel(kind: PeriodKind, r: DateRange, today = todayStr(), 
   return shortRange(r)
 }
 
+export interface MonthRanges extends DateRange {
+  prevStart: string
+  prevEnd: string
+}
+
+/** 某个月（YYYY-MM）和用来对比的上个月：本月还没过完，就和上月同一段时间比；以前的月份整月比 */
+export function monthRanges(month: string, today: string): MonthRanges {
+  const m = dayjs(`${month}-01`)
+  const prev = m.subtract(1, 'month')
+  const cut = month === today.slice(0, 7) ? prev.date(Math.min(dayjs(today).date(), prev.daysInMonth())) : prev.endOf('month')
+  return { start: toDateStr(m), end: toDateStr(m.endOf('month')), prevStart: toDateStr(prev), prevEnd: toDateStr(cut) }
+}
+
 /** 列表里的日期分组标题：今天 · 12月4日 周五 */
 export function dayHeader(date: string, today = todayStr()): string {
   const d = dayjs(date)
@@ -80,6 +93,42 @@ export function dayHeader(date: string, today = todayStr()): string {
 export function monthDay(date: string): string {
   const d = dayjs(date)
   return `${d.month() + 1}/${d.date()}`
+}
+
+/** 12月4日；不是今年的带上年份 */
+export function dayLabel(date: string, today = todayStr()): string {
+  const d = dayjs(date)
+  const base = `${d.month() + 1}月${d.date()}日`
+  return d.year() === dayjs(today).year() ? base : `${d.year()}年${base}`
+}
+
+/** 周末往前退到周五：参考汇率只在工作日更新 */
+export function lastWorkday(date: string): string {
+  const day = dayjs(date).day()
+  return day === 6 ? addDays(date, -1) : day === 0 ? addDays(date, -2) : date
+}
+
+/**
+ * 时间轴的刻度。两个多月以内按天（从最后一天往前数，保证最后一天有刻度），
+ * 更长的按月，落在每月 1 号；一月份写年份，跨年时看得出来。
+ */
+export function timeTicks(start: string, end: string, max = 6): { date: string; label: string }[] {
+  const out: { date: string; label: string }[] = []
+  const days = diffDays(end, start)
+  if (days <= 75) {
+    const step = [1, 2, 3, 5, 7, 10, 14].find((n) => days / n < max) ?? 21
+    for (let d = end; d >= start; d = addDays(d, -step)) out.unshift({ date: d, label: monthDay(d) })
+    return out
+  }
+  const first = dayjs(start)
+  const last = dayjs(end)
+  const months = (last.year() - first.year()) * 12 + last.month() - first.month()
+  const step = [1, 2, 3, 6, 12, 24].find((n) => months / n <= max) ?? 60
+  for (let m = first.startOf('month'); !m.isAfter(last); m = m.add(1, 'month')) {
+    if (m.isBefore(first) || (m.year() * 12 + m.month()) % step) continue
+    out.push({ date: toDateStr(m), label: m.month() === 0 ? `${m.year()}年` : `${m.month() + 1}月` })
+  }
+  return out
 }
 
 /**

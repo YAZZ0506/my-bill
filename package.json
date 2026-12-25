@@ -1,6 +1,6 @@
 {
   "name": "miaowang-ledger",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "喵汪账本：两个人用的记账 PWA",

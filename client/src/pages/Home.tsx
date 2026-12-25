@@ -1,11 +1,11 @@
-import { billingCycle, dayHeader, diffDays, todayStr } from '@shared/dates'
+import { billingCycle, dayHeader, diffDays, monthRanges } from '@shared/dates'
 import { IconChevronLeft, IconChevronRight, IconPaw } from '@tabler/icons-react'
 import dayjs from 'dayjs'
 import { useMemo, useState } from 'react'
 import { ExpenseRow } from '@/components/ExpenseRow'
 import { Mascot } from '@/components/Mascot'
 import { DisplayCurrencyToggle, Empty, MethodBadge, ToneText, cx, memberColors, useMoney } from '@/components/ui'
-import { isCreditCard, useExpenses, useLookup, usePhotoCounts } from '@/db/hooks'
+import { isCreditCard, useExpenses, useLookup, usePhotoCounts, useToday } from '@/db/hooks'
 import { usePrefs } from '@/lib/prefs'
 import { byNewest, changePct, changeText, groupList, sumUsd } from '@/lib/stats'
 
@@ -13,21 +13,18 @@ export default function Home() {
   const lk = useLookup()
   const prefs = usePrefs()
   const money = useMoney()
-  const today = todayStr()
-  const [month, setMonth] = useState(today.slice(0, 7))
+  const today = useToday()
+  const thisMonth = today.slice(0, 7)
+  /** 在看哪个月；null 就是本月，跨月之后自动换到新的月份 */
+  const [pickedMonth, setPickedMonth] = useState<string | null>(null)
+  const month = pickedMonth ?? thisMonth
+  const setMonth = (v: string) => setPickedMonth(v === thisMonth ? null : v)
   /** 点顶部的小卡片筛选：按谁花的，或者按某张信用卡 */
   const [filter, setFilter] = useState<{ kind: 'spender' | 'method'; id: string } | null>(null)
 
   const m = dayjs(`${month}-01`)
-  const start = m.format('YYYY-MM-DD')
-  const end = m.endOf('month').format('YYYY-MM-DD')
-  const isThisMonth = month === today.slice(0, 7)
-  // 本月和上月同期比较；以前的月份整月比较
-  const prev = m.subtract(1, 'month')
-  const prevStart = prev.format('YYYY-MM-DD')
-  const prevEnd = isThisMonth
-    ? prev.date(Math.min(dayjs(today).date(), prev.daysInMonth())).format('YYYY-MM-DD')
-    : prev.endOf('month').format('YYYY-MM-DD')
+  const isThisMonth = month === thisMonth
+  const { start, end, prevStart, prevEnd } = monthRanges(month, today)
 
   const expenses = useExpenses(start, end)
   const prevExpenses = useExpenses(prevStart, prevEnd)
@@ -47,6 +44,8 @@ export default function Home() {
   const change = changeText(changePct(total, sumUsd(prevExpenses ?? [])), isThisMonth ? '上月同期' : '上月')
   const days = groupList(shown, (e) => e.date)
   const cards = lk.methods.filter((pm) => isCreditCard(pm) && !pm.hidden)
+  // 最多一屏放三张；更多信用卡时左右滑，第四张露出一点边
+  const tile = cx('card press shrink-0 py-1.5 text-left', lk.members.length + cards.length > 3 ? 'w-[31%] px-1.5' : 'w-[calc((100%-16px)/3)] px-2')
 
   return (
     <div className="pb-4">
@@ -56,7 +55,7 @@ export default function Home() {
           喵汪账本
         </div>
         <div className="flex items-center gap-1">
-          <button type="button" className="press p-1" aria-label="上个月" onClick={() => setMonth(prev.format('YYYY-MM'))}>
+          <button type="button" className="press p-1" aria-label="上个月" onClick={() => setMonth(m.subtract(1, 'month').format('YYYY-MM'))}>
             <IconChevronLeft size={18} />
           </button>
           <label className="chip press relative">
@@ -96,7 +95,7 @@ export default function Home() {
         </div>
       </div>
 
-      <div className="mt-2 mb-4 grid grid-cols-3 gap-2">
+      <div className="-mx-4 mt-1 mb-3 flex gap-2 overflow-x-auto px-4 py-1 [scrollbar-width:none]">
         {lk.members.map((mb) => {
           const c = memberColors(mb)
           const active = filter?.kind === 'spender' && filter.id === mb.id
@@ -106,7 +105,7 @@ export default function Home() {
               type="button"
               key={mb.id}
               onClick={() => setFilter(active ? null : { kind: 'spender', id: mb.id })}
-              className={cx('card press px-2 py-1.5 text-left', active && 'outline-2 outline-offset-2 outline-ink')}
+              className={cx(tile, active && 'outline-2 outline-offset-2 outline-ink')}
               style={{ background: c.tint }}
             >
               <div className="flex items-center gap-1 text-[12px]">
@@ -117,7 +116,7 @@ export default function Home() {
             </button>
           )
         })}
-        {cards.slice(0, Math.max(1, 3 - lk.members.length)).map((pm) => {
+        {cards.map((pm) => {
           const active = filter?.kind === 'method' && filter.id === pm.id
           const sum = sumUsd((expenses ?? []).filter((e) => e.methodId === pm.id))
           const left = diffDays(billingCycle(pm.statementDay ?? 1, today).end, today)
@@ -126,7 +125,7 @@ export default function Home() {
               type="button"
               key={pm.id}
               onClick={() => setFilter(active ? null : { kind: 'method', id: pm.id })}
-              className={cx('card press px-2 py-1.5 text-left', active && 'outline-2 outline-offset-2 outline-ink')}
+              className={cx(tile, active && 'outline-2 outline-offset-2 outline-ink')}
               style={{ background: `${pm.color}66` }}
             >
               <div className="flex items-center gap-1 text-[12px]">
@@ -140,7 +139,7 @@ export default function Home() {
         })}
       </div>
 
-      {shown.length === 0 && (
+      {expenses && shown.length === 0 && (
         <Empty avatar={me?.avatar ?? 'cat-orange'} title={filter ? '没有符合的账' : '这个月还没有记账'}>
           点下面的「+」记第一笔吧
         </Empty>

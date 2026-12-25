@@ -1,7 +1,8 @@
-import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { backup } from 'node:sqlite'
+import { gunzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from './app.ts'
 import { pickExpired } from './backup.ts'
@@ -135,6 +136,22 @@ describe('同步', () => {
     expect(res.changes.expenses[0]).toMatchObject({ id: 'e1', deleted: 1 })
   })
 
+  it('每月订阅能同步；两部手机各自动记了同一笔，合成一条，删掉之后不会被另一部手机记回来', async () => {
+    const { app } = setup('')
+    const sub = { id: 's1', createdAt: 1, updatedAt: 5, deleted: 0, name: 'Netflix', amount: 1549, currency: 'USD', day: 5, spenderId: 'm-miao', methodId: null, categoryId: 'c-other', startDate: '2026-11-05', stoppedAt: null, createdBy: null }
+    const auto = expense('sub-s1-2026-12', 100, { subscriptionId: 's1', note: 'Netflix' })
+    const a = await (await post(app, '/api/sync', '', { since: 0, changes: { subscriptions: [sub], expenses: [auto] } })).json()
+    expect(a).toMatchObject({ accepted: 2, errors: [] })
+    const b = await (await post(app, '/api/sync', '', { since: 0, changes: { expenses: [auto] } })).json()
+    expect(b.changes.subscriptions).toEqual([sub])
+    expect(b.changes.expenses).toHaveLength(1)
+
+    await post(app, '/api/sync', '', { since: b.cursor, changes: { expenses: [{ ...auto, deleted: 1, updatedAt: 200 }] } })
+    const late = await (await post(app, '/api/sync', '', { since: 0, changes: { expenses: [auto] } })).json()
+    expect(late.rejected).toBe(1)
+    expect(late.changes.expenses).toMatchObject([{ id: 'sub-s1-2026-12', deleted: 1 }])
+  })
+
   it('数据库换过时，手机从头拉', async () => {
     const { app } = setup('')
     const first = await (await post(app, '/api/sync', '', { since: 0, changes: { expenses: [expense('e1', 100)] } })).json()
@@ -234,6 +251,35 @@ describe('其他', () => {
     const { app } = setup('')
     const res = await app.request('/stats')
     expect(res.status).toBe(503)
+  })
+
+  it('页面和同步数据压缩后再传，照片不再压；压缩不影响发凭证', async () => {
+    const { app } = setup()
+    const js = 'console.log("喵汪账本")\n'.repeat(200)
+    mkdirSync(join(dir, 'static', 'assets'), { recursive: true })
+    writeFileSync(join(dir, 'static', 'assets', 'index.js'), js)
+    const headers = { 'accept-encoding': 'gzip, deflate, br' }
+
+    const res = await app.request('/assets/index.js', { headers })
+    expect(res.headers.get('content-encoding')).toBe('gzip')
+    expect(res.headers.get('cache-control')).toContain('immutable')
+    const body = Buffer.from(await res.arrayBuffer())
+    expect(body.byteLength).toBeLessThan(js.length / 3)
+    expect(gunzipSync(body).toString()).toBe(js)
+    expect(await (await app.request('/assets/index.js')).text()).toBe(js)
+
+    const unlocked = await app.request('/api/unlock', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ code: 'meow-woof', name: 'test' }) })
+    const cookie = (unlocked.headers.get('set-cookie') ?? '').split(';')[0]
+    expect(cookie).toMatch(/^mw_device=/)
+
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, ...new Uint8Array(4000)])
+    const form = new FormData()
+    form.set('full', new File([jpeg], 'a.jpg'))
+    form.set('thumb', new File([jpeg], 'a.thumb.jpg'))
+    await app.request('/api/photos/abcd1234-0000', { method: 'POST', headers: { cookie }, body: form })
+    const photo = await app.request('/api/photos/abcd1234-0000', { headers: { ...headers, cookie } })
+    expect(photo.headers.get('content-encoding')).toBeNull()
+    expect((await photo.arrayBuffer()).byteLength).toBe(jpeg.byteLength)
   })
 
   it('备份保留最近 30 份，更早的每月留一份', () => {

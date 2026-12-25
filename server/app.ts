@@ -1,6 +1,7 @@
 // HTTP 路由：一个进程同时提供前端页面和 /api。
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { compress } from 'hono/compress'
 import { z } from 'zod'
 import { type AppEnv, makeAuth } from './auth.ts'
 import { runBackup } from './backup.ts'
@@ -10,7 +11,7 @@ import { MAX_PHOTO, MAX_THUMB, PHOTO_ID, isJpeg, photoPath, readIfExists, readSt
 import { SyncRequest } from './schemas.ts'
 import { sync } from './sync.ts'
 
-export const VERSION = '0.2.0'
+export const VERSION = '0.3.0'
 
 const UnlockBody = z.object({ code: z.string().max(200), name: z.string().max(60).default('') })
 
@@ -39,6 +40,9 @@ export function createApp(cfg: Config, db: DB, log: (msg: string) => void = cons
         "connect-src 'self' https://api.frankfurter.dev; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'",
     )
   })
+
+  // 页面和同步数据都是文本，压缩后只有三分之一大；照片本来就压过，不会再压
+  app.use('*', compress())
 
   app.use('/api/*', async (c, next) => {
     if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
