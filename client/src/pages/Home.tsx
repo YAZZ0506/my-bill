@@ -1,10 +1,10 @@
 import { billingCycle, dayHeader, diffDays, monthRanges } from '@shared/dates'
-import { IconChevronLeft, IconChevronRight, IconPaw } from '@tabler/icons-react'
+import { IconChevronLeft, IconChevronRight, IconPaw, IconSearch } from '@tabler/icons-react'
 import dayjs from 'dayjs'
 import { useMemo, useState } from 'react'
 import { ExpenseRow } from '@/components/ExpenseRow'
 import { Mascot } from '@/components/Mascot'
-import { DisplayCurrencyToggle, Empty, MethodBadge, ToneText, cx, memberColors, useMoney } from '@/components/ui'
+import { DisplayCurrencyToggle, Empty, MethodBadge, ToneText, cx, memberColors, useGo, useMoney } from '@/components/ui'
 import { isCreditCard, useExpenses, useLookup, usePhotoCounts, useToday } from '@/db/hooks'
 import { usePrefs } from '@/lib/prefs'
 import { byNewest, changePct, changeText, groupList, sumUsd } from '@/lib/stats'
@@ -13,6 +13,7 @@ export default function Home() {
   const lk = useLookup()
   const prefs = usePrefs()
   const money = useMoney()
+  const go = useGo()
   const today = useToday()
   const thisMonth = today.slice(0, 7)
   /** 在看哪个月；null 就是本月，跨月之后自动换到新的月份 */
@@ -76,6 +77,9 @@ export default function Home() {
             onClick={() => setMonth(m.add(1, 'month').format('YYYY-MM'))}
           >
             <IconChevronRight size={18} />
+          </button>
+          <button type="button" className="press -mr-1.5 ml-1 p-1.5" aria-label="搜索" onClick={() => go('/search')}>
+            <IconSearch size={20} />
           </button>
         </div>
       </div>

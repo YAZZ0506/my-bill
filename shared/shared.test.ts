@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { evalExpr, pressKey, type KeypadKey } from './calc'
 import { formatMoney, fromUsdCents, minorToInput, toUsdCents } from './currency'
-import { billingCycle, dayHeader, dayLabel, lastWorkday, monthRanges, periodRange, shiftCycle, timeTicks } from './dates'
+import { billingCycle, dayHeader, dayLabel, lastWorkday, monthLabel, monthRanges, periodRange, shiftCycle, timeTicks } from './dates'
 
 const type = (keys: KeypadKey[], digits = 2) => keys.reduce((e, k) => pressKey(e, k, digits), '')
 
@@ -88,6 +88,8 @@ describe('对比和刻度用的日期', () => {
   it('日期写法：不是今年的带年份', () => {
     expect(dayLabel('2026-12-04', '2026-12-25')).toBe('12月4日')
     expect(dayLabel('2025-12-04', '2026-12-25')).toBe('2025年12月4日')
+    expect(monthLabel('2026-08', '2026-12-25')).toBe('8月')
+    expect(monthLabel('2025-12', '2026-12-25')).toBe('2025年12月')
   })
 
   it('时间轴刻度：短的按天从今天往前数，长的落在每月 1 号，数量不会太多', () => {

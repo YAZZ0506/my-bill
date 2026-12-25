@@ -102,7 +102,7 @@ export function MethodBadge({ method, size = 18 }: { method?: PaymentMethod; siz
   const Icon = methodIcon(method?.icon)
   return (
     <span
-      className="inline-flex shrink-0 items-center justify-center rounded-[5px] border border-ink text-ink"
+      className="inline-flex shrink-0 items-center justify-center rounded-[5px] border border-ink align-middle text-ink"
       style={{ width: size, height: size, background: method?.color ?? '#F3EDE6' }}
     >
       <Icon size={Math.round(size * 0.68)} stroke={1.8} />

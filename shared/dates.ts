@@ -102,6 +102,12 @@ export function dayLabel(date: string, today = todayStr()): string {
   return d.year() === dayjs(today).year() ? base : `${d.year()}年${base}`
 }
 
+/** 某个月（YYYY-MM）的写法：12月；不是今年的带上年份 */
+export function monthLabel(month: string, today = todayStr()): string {
+  const base = `${Number(month.slice(5))}月`
+  return month.slice(0, 4) === today.slice(0, 4) ? base : `${month.slice(0, 4)}年${base}`
+}
+
 /** 周末往前退到周五：参考汇率只在工作日更新 */
 export function lastWorkday(date: string): string {
   const day = dayjs(date).day()

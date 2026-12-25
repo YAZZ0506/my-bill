@@ -55,6 +55,11 @@ export function useExpenses(start: string, end: string): Expense[] | undefined {
   return useLiveQuery(() => loadExpenses(start, end), [start, end], seen.get(`${start}|${end}`))
 }
 
+/** 全部的账，搜索用。整张表一次读出来再挑，比让数据库一条条过滤快得多 */
+export function useAllExpenses(): Expense[] | undefined {
+  return useLiveQuery(async () => (await db.expenses.toArray()).filter(alive))
+}
+
 /** 每笔账有几张照片。只数索引，不把照片本身读出来 */
 export function usePhotoCounts(expenseIds: string[]): Map<string, number> {
   const key = expenseIds.join(',')

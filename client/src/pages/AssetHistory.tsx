@@ -1,5 +1,5 @@
 import { formatMoney } from '@shared/currency'
-import { dayHeader } from '@shared/dates'
+import { dayHeader, monthLabel } from '@shared/dates'
 import { useMemo, useState } from 'react'
 import { DeltaBars } from '@/components/charts'
 import { Mascot } from '@/components/Mascot'
@@ -36,7 +36,6 @@ export default function AssetHistory() {
   if (!lk || !data) return null
 
   const picked = months.find((m) => m.month === month) ?? months.at(-1)
-  const monthName = (m: string) => `${m.slice(0, 4) === today.slice(0, 4) ? '' : `${m.slice(0, 4)}年`}${Number(m.slice(5))}月`
   const chips = [{ id: ALL, name: '全部' }, ...lk.members.map((m) => ({ id: m.id, name: m.name })), { id: SHARED, name: '共同' }].filter((c) => c.id === ALL || accountsOf(data, c.id).length > 0)
 
   return (
@@ -75,7 +74,7 @@ export default function AssetHistory() {
               <>
                 <div className="mb-1.5 flex items-baseline justify-between text-[13px]">
                   <span className="text-mute">
-                    {monthName(picked.month)}
+                    {monthLabel(picked.month, today)}
                     {picked.month === today.slice(0, 7) ? '到今天' : ''}
                     {picked.value < 0 ? '少了' : '多了'}
                   </span>
@@ -84,7 +83,7 @@ export default function AssetHistory() {
                   </ToneText>
                 </div>
                 <DeltaBars
-                  items={months.map((m) => ({ key: m.month, label: `${Number(m.month.slice(5))}月`, value: m.value, name: `${monthName(m.month)} ${signedMoney(m.value, currency)}` }))}
+                  items={months.map((m) => ({ key: m.month, label: `${Number(m.month.slice(5))}月`, value: m.value, name: `${monthLabel(m.month, today)} ${signedMoney(m.value, currency)}` }))}
                   selected={picked.month}
                   onSelect={setMonth}
                 />

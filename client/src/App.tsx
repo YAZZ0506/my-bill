@@ -14,6 +14,7 @@ import Devices from './pages/Devices'
 import ExpenseEditor from './pages/ExpenseEditor'
 import Home from './pages/Home'
 import Me from './pages/Me'
+import Search from './pages/Search'
 import { CategoriesPage, CurrencyPage, MethodsPage } from './pages/Settings'
 import Stats from './pages/Stats'
 import Subscriptions from './pages/Subscriptions'
@@ -36,7 +37,22 @@ function TabPages({ path }: { path: string }) {
   })
 }
 
-/** 标签页记住各自滚到哪儿了；其他页面每次从顶部开始 */
+const SEARCH_PATH = '/search'
+
+/** 搜索页留到回标签页为止：点进一笔账再回来，搜的词和结果都还在；下次从首页打开是重新开始 */
+function SearchPage({ path }: { path: string }) {
+  const [open, setOpen] = useState(false)
+  const keep = path === SEARCH_PATH || (open && !TAB_PATHS.includes(path))
+  if (keep !== open) setOpen(keep)
+  if (!keep) return null
+  return (
+    <Activity mode={path === SEARCH_PATH ? 'visible' : 'hidden'}>
+      <Search />
+    </Activity>
+  )
+}
+
+/** 标签页和搜索页记住各自滚到哪儿了；其他页面每次从顶部开始 */
 function useScrollMemory(path: string) {
   const saved = useRef<Record<string, number>>({})
   const current = useRef(path)
@@ -51,7 +67,9 @@ function useScrollMemory(path: string) {
   }, [])
   useLayoutEffect(() => {
     current.current = path
-    window.scrollTo(0, TAB_PATHS.includes(path) ? (saved.current[path] ?? 0) : 0)
+    const isTab = TAB_PATHS.includes(path)
+    if (isTab) delete saved.current[SEARCH_PATH]
+    window.scrollTo(0, isTab || path === SEARCH_PATH ? (saved.current[path] ?? 0) : 0)
   }, [path])
 }
 
@@ -96,7 +114,8 @@ export default function App() {
       ) : (
         <>
           <TabPages path={location} />
-          {!isTab && (
+          <SearchPage path={location} />
+          {!isTab && location !== SEARCH_PATH && (
             <Switch>
               <Route path="/assets/new" component={AssetEdit} />
               <Route path="/assets/update" component={AssetUpdate} />
